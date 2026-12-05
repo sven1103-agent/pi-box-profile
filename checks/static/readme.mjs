@@ -143,7 +143,11 @@ export const checks = [
     run({ root }) {
       const text = readme(root);
       const missing = [];
-      for (const [script, file] of [["install.sh", join(root, "bin", "install.sh")], ["render.mjs", join(root, "bin", "render.mjs")]]) {
+      for (const [script, file] of [
+        ["install.sh", join(root, "bin", "install.sh")],
+        ["render.mjs", join(root, "bin", "render.mjs")],
+        ["bootstrap.sh", join(root, "bin", "bootstrap.sh")],
+      ]) {
         const source = readFileSync(file, "utf8");
         /*
          * Only the flags the script BRANCHES on, never every `--something` in its text. The first form of
@@ -289,6 +293,115 @@ export const checks = [
         throw new Error("the README never shows `box run pi-box-profile`, so it does not say how to start a session");
       }
       return "no launcher variables; `box run` documented as the entry point";
+    },
+  },
+  {
+    id: "readme-install-command-fetches-a-file-that-exists",
+    title: "The curl-and-pipe command in the README names a path pinned by a check, not a guess",
+    why:
+      "A copy-paste install command is the one line in a README that has to be exactly right, and it fails " +
+      "in a way that looks like the reader's mistake: a 404 from raw.githubusercontent reads as `no such " +
+      "repository`, and a script that is not executable reads as a permissions problem. This repository " +
+      "renamed bin/install.sh once; the same rename would have left the README pointing at nothing.",
+    kind: "static",
+    run({ root }) {
+      const text = readme(root);
+      const command = /curl -fsSL (https:\/\/raw\.githubusercontent\.com\/[^\s|]+) \| sh/.exec(text);
+      if (command === null) {
+        throw new Error(
+          "the README shows no `curl -fsSL <url> | sh` command. Installing without a checkout is the first " +
+            "thing a reader tries, and a bootstrap path nobody documented is a bootstrap path nobody runs.",
+        );
+      }
+      /*
+       * An elided URL - `curl -fsSL .../bin/bootstrap.sh` - is the shape a README takes when its author knows
+       * the host by heart. It cannot run, and it fails as a curl error rather than as a documentation error.
+       */
+      const elided = /curl\b[^\n]*?(?:\.\.\.|…)\/bin\/[a-z-]+\.sh/.exec(text);
+      if (elided !== null) {
+        throw new Error(
+          "the README runs a command with an elided URL: " + elided[0].trim() + ". A reader who copies it gets " +
+            "a curl error, not the hint that the documentation assumed a context.",
+        );
+      }
+
+      // The URL has to name a file in THIS repository, at a path that exists here.
+      // Drop the scheme, then read owner/repo/ref/path off the raw host.
+      const [owner, repo, ref, ...rest] = command[1].replace(/^https:\/\//, "").split("/").slice(1);
+      const path = rest.join("/");
+      if (owner !== "sven1103-agent" || repo !== "pi-box-profile") {
+        throw new Error("the README's install URL points at " + owner + "/" + repo + ", not this repository");
+      }
+      if (!/^[0-9a-zA-Z._-]+$/.test(ref)) throw new Error("the install URL's ref is not a tag or branch name: " + ref);
+      if (!existsSync(join(root, path))) {
+        throw new Error(
+          "the README fetches " + path + ", which does not exist in this repository. The command would 404, " +
+            "and a reader would read that as this project being gone rather than as a moved file.",
+        );
+      }
+      return "curl-and-pipe names " + path + " at " + ref + ", which exists";
+    },
+  },
+  {
+    id: "readme-bootstrap-and-installer-agree",
+    title: "Every flag the bootstrapper forwards is one the installer accepts",
+    why:
+      "The bootstrapper parses flags only to forward them, so a reader passes `--print` through it and " +
+      "expects the installer's behaviour. A forwarded flag the installer does not parse exits 2 with " +
+      "\"unknown argument\", which reads as the bootstrapper being broken rather than the flag being wrong - " +
+      "and the two lists are in different files, so nothing but a check compares them.",
+    kind: "static",
+    run({ root }) {
+      const boot = readFileSync(join(root, "bin", "bootstrap.sh"), "utf8");
+      const inst = readFileSync(join(root, "bin", "install.sh"), "utf8");
+
+      // Flags bootstrap.sh forwards, from its case arm.
+      const forwarded = [...new Set([...boot.matchAll(/^\s+(--[a-z-]+(?:\|[a-z-]+)*)\)/gm)]
+        .flatMap((found) => found[1].split("|")))].filter((flag) => flag !== "--ref" && flag !== "--help");
+      // Flags install.sh parses, from its own case arm.
+      const accepted = new Set([...inst.matchAll(/^\s+(--[a-z-]+(?:\|[a-z-]+)*)\)/gm)]
+        .flatMap((found) => found[1].split("|")));
+
+      const unforwardable = forwarded.filter((flag) => !accepted.has(flag));
+      if (unforwardable.length > 0) {
+        throw new Error(
+          "bootstrap.sh forwards " + unforwardable.join(", ") + " but install.sh does not parse " +
+            [...accepted].join(", ") + ". The run would exit 2 with \"unknown argument\".",
+        );
+      }
+      if (forwarded.length === 0) {
+        throw new Error("no flags were found to forward, so the check parsed nothing and proves nothing");
+      }
+      return forwarded.length + " forwarded flags, all accepted by install.sh";
+    },
+  },
+  {
+    id: "ci-runs-every-kind",
+    title: "Every check kind the runner loads is requested by some job in the workflow",
+    why:
+      "A kind that no job asks for is a kind that never runs on a pushed commit, and the suite is green " +
+      "because nothing failed the things nobody ran. `runner` was in that position - the checks that " +
+      "prove the harness honest were themselves never invoked by CI. A skip at least prints a reason; an " +
+      "unrequested kind prints nothing at all.",
+    kind: "static",
+    run({ root }) {
+      const workflow = readFileSync(join(root, ".github", "workflows", "checks.yml"), "utf8");
+      // The runner's own KINDS list, read from source so this cannot drift from what loads.
+      const source = readFileSync(join(root, "checks", "run.mjs"), "utf8");
+      const declared = /export const KINDS = \[([^\]]+)\]/.exec(source);
+      if (declared === null) throw new Error("could not read KINDS from checks/run.mjs, so nothing was compared");
+      const kinds = [...declared[1].matchAll(/"([a-z]+)"/g)].map((found) => found[1]);
+      if (kinds.length === 0) throw new Error("KINDS parsed as empty, so the comparison proves nothing");
+
+      const requested = new Set([...workflow.matchAll(/--kind ([a-z]+)/g)].map((found) => found[1]));
+      const unrun = kinds.filter((kind) => !requested.has(kind));
+      if (unrun.length > 0) {
+        throw new Error(
+          "no job runs --kind " + unrun.join(", ") + ". Those checks pass locally and never run on a pushed " +
+            "commit, so a regression they would catch reaches main unreported.",
+        );
+      }
+      return kinds.length + " kinds, every one requested by a job";
     },
   },
 ];

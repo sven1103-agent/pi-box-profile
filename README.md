@@ -66,6 +66,22 @@ every provider lookup.
 
 ## Install the profile
 
+No checkout needed:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sven1103-agent/pi-box-profile/main/bin/bootstrap.sh | sh
+```
+
+It downloads the tree at `main`, runs the installer from it, and removes the download. **Read it first** —
+`curl … | sh` is a command you should be able to justify, and what this one does is short: fetch an archive,
+refuse anything that is not a `pi-box-profile-*` folder, exec `bin/install.sh` from inside it. It has no
+layout of its own.
+
+Because it runs the same `bin/install.sh` a checkout has, the two paths cannot drift: it is one installer,
+and the bootstrapper only supplies the files.
+
+From a checkout, the same thing with more control:
+
 ```sh
 bin/install.sh --print             # render and print everything it would write; writes nothing
 bin/install.sh                     # write it, then ask Box to resolve it
@@ -73,6 +89,18 @@ bin/install.sh --run               # ...then `box run pi-box-profile -- --contin
 bin/install.sh --name other-name   # install under another profile name
 bin/install.sh --no-verify         # skip `box profile show`
 ```
+
+Through the bootstrapper those flags go after `-s --`, which is `sh`'s own separator between its flags and
+the script's:
+
+```sh
+BOOT=https://raw.githubusercontent.com/sven1103-agent/pi-box-profile/main/bin/bootstrap.sh
+curl -fsSL "$BOOT" | sh -s -- --print             # what would be written
+curl -fsSL "$BOOT" | sh -s -- --ref <tag>         # a tag or commit, rather than main
+curl -fsSL "$BOOT" | sh -s -- --name other-name   # under another profile name
+```
+
+`--ref` is the bootstrapper's own flag: pin a tag if you would rather not take whatever `main` is today.
 
 It writes four places, all yours:
 
@@ -133,17 +161,18 @@ node checks/run.mjs     # every kind
 `host` and `exec` skip until `node checks/prepare.mjs` has staged the profile. A skip on a machine
 that has Box is usually that, not a missing tool — each skip prints its reason.
 
-### The five check kinds
+### The six check kinds
 
 | Kind | Needs | Answers |
 | --- | --- | --- |
 | `static` | nothing | does the repository contradict itself |
 | `render` | node | does the renderer produce what the checks assume |
+| `bootstrap` | node, macOS, `sh` | does an install into a clean `HOME` write all four locations |
 | `host` | `box`, a keychain, a staged profile, `pi` for one check | does Box agree with the profile, and does a real run read every key |
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-41 checks: 15 static, 7 render, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
+58 checks: 25 static, 7 render, 7 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 

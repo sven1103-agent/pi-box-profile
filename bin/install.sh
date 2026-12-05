@@ -20,7 +20,19 @@
 set -eu
 
 NAME=pi-box-profile
-REPO=$(cd "$(dirname "$0")/.." && pwd)
+# `$0` is a symlink whenever this is reached through one - a PATH shim, a wrapper, or the copy a
+# bootstrapper unpacks. `dirname "$0"` then names the LINK's directory, so every source below resolves
+# to nothing and the install dies on a missing profile/policy.dw, which reads as a broken repository
+# rather than a broken invocation. python3 is already required a few lines down, so it is the tool to
+# resolve with; macOS has no readlink -f.
+SELF=$0
+case $SELF in
+    */*) ;;
+    *) SELF=$(command -v "$SELF" 2>/dev/null || printf '%s' "$SELF") ;;
+esac
+REPO=$(python3 -c 'import os,sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "$SELF" 2>/dev/null) \
+    || REPO=$(cd "$(dirname "$SELF")/.." && pwd)
+[ -f "$REPO/bin/install.sh" ] || { printf 'install: cannot locate the repository from %s\n' "$0" >&2; exit 1; }
 PROFILE_DIR="$HOME/.strands/box/profiles/$NAME"
 PLUGIN_DIR="$HOME/.strands/box/plugins/keychain"
 BIN_DIR="$HOME/.local/bin"

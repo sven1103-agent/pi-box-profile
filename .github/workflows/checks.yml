@@ -99,7 +99,10 @@ jobs:
       # A keychain on CI belongs to a runner with no login session, so the search list is untouched and
       # every lookup names the file explicitly. That is what the reader's default already does.
       - name: Checks
-        run: node checks/run.mjs --kind host --kind exec
+        # `bootstrap` runs the two installers into throwaway HOMEs. It belongs on this job because
+        # install.sh refuses a non-Darwin host and because these are the only checks that run what a
+        # reader types - so a green run here is a claim about the install command in the README.
+        run: node checks/run.mjs --kind bootstrap --kind host --kind exec --kind runner
 
       - name: Upload the resolved profile
         if: always()

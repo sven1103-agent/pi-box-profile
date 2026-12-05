@@ -10,5 +10,7 @@ One line per change, and the issue number when one exists.
   `[filesystem] deny`, and pi's provider, model and tool settings carried past the pack's filter.
 - A keychain secret source, so provider keys stay on the host and the box holds a placeholder.
 - The keychain override is `PI_BOX_KEYCHAIN`; the old name is refused rather than ignored.
-- A five-kind check suite: `static`, `render`, `host`, `exec` and `runner`, each stating what it
-  needs and why a skip is a skip.
+- A one-command install that needs no checkout, and a `bootstrap` check kind that runs both installers
+  into a throwaway home.
+- A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
+  what it needs and why a skip is a skip.

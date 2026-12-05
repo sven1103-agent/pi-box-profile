@@ -10,12 +10,13 @@
  * load; each is a session that does not work, or one that reaches further than its author
  * read. So the checks are the product, and the profile is the artifact they are about.
  *
- * ## The five kinds, and why they are separate
+ * ## The six kinds, and why they are separate
  *
  *   static   reads the repository alone. Runs anywhere, offline, on any OS. This is the kind
  *            that must never need a keychain, a Box install, or a network.
- *   host     needs a real machine: Box installed, a keychain, pi. Skipped with a stated
- *            reason, never passed silently.
+ *   bootstrap runs the installers - the checkout one and the curl-and-pipe one - into a throwaway
+ *            HOME, and asserts what landed. No other kind runs what a reader actually types, which
+ *            is why a green suite could not see the installer write nothing at all.
  *   render   runs the renderer and asserts the TOML it produces, on any machine.
  *   exec     runs Box itself. Mutates a fixture and proves the refusal names the right key.
  *   runner   runs the runner. A suite cannot see its own harness failing, and a dropped `--kind`
@@ -51,7 +52,7 @@ import { fileURLToPath } from "node:url";
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The folders a check may live in, in the order they are run. */
-export const KINDS = ["static", "render", "host", "exec", "runner"];
+export const KINDS = ["static", "render", "bootstrap", "host", "exec", "runner"];
 
 /**
  * One place that answers "can this machine run a host check", so the answer is the same for
@@ -213,9 +214,15 @@ async function main(argv) {
   if (flags.list) {
     // Width from the data rather than a guessed constant: an id longer than the pad would otherwise run
     // into its title and read as one word.
+    //
+    // The KIND needs the same treatment. It was padded to a literal 7, which is exactly the length of
+    // `bootstrap`, so padEnd added no space and the line read `bootstrapinstall-writes-all-four-locations`
+    // - one word to every consumer, including this suite's own runner checks, which then reported the
+    // whole kind as missing. Measured by adding the first kind whose name reached the pad.
+    const kindWidth = Math.max(...KINDS.map((kind) => kind.length)) + 2;
     const width = Math.max(...checks.map((check) => check.id.length));
     for (const check of checks) {
-      process.stdout.write(check.kind.padEnd(7) + check.id.padEnd(width + 2) + check.title + "\n");
+      process.stdout.write(check.kind.padEnd(kindWidth) + check.id.padEnd(width + 2) + check.title + "\n");
     }
     return 0;
   }
