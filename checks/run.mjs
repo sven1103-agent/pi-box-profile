@@ -49,7 +49,7 @@ import { fileURLToPath } from "node:url";
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The folders a check may live in, in the order they are run. */
-export const KINDS = ["static", "render", "host", "exec"];
+export const KINDS = ["static", "render", "host", "exec", "runner"];
 
 /**
  * One place that answers "can this machine run a host check", so the answer is the same for
@@ -175,13 +175,23 @@ function formatText(results) {
 }
 
 async function main(argv) {
+  // `kinds` starts as the same ARRAY IDENTITY as KINDS so the first --kind can tell "everything, because
+  // nothing was asked for" from "these, because they were". A copied default would make the first --kind
+  // a no-op and run the whole suite instead of the requested subset.
   const flags = { kinds: KINDS, only: undefined, list: false, json: false };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--kind") {
       const kind = argv[++index];
       if (!KINDS.includes(kind)) throw new Error("unknown kind " + JSON.stringify(kind) + "; have " + KINDS.join(", "));
-      flags.kinds = [kind];
+      /*
+       * ACCUMULATE, and this is not a detail. `--kind host --kind exec` is how CI asks for both, and a
+       * bare assignment kept only the last one - so the workflow reported a green run that had executed 5
+       * of its 15 checks. Measured on this repository's own first green CI run, which is the shape of
+       * failure a suite is least able to notice about itself.
+       */
+      if (flags.kinds === KINDS) flags.kinds = [];
+      if (!flags.kinds.includes(kind)) flags.kinds.push(kind);
     } else if (argument === "--only") flags.only = argv[++index];
     else if (argument === "--list") flags.list = true;
     else if (argument === "--json") flags.json = true;

@@ -17,35 +17,110 @@
  * check fail with "Box accepted". That is what makes the rest of the suite's passes mean something.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { stagingPaths } from "../prepare.mjs";
 import { box, skipUnlessPi, skipUnlessStaged } from "../host/merged.mjs";
 
-/** Apply a mutation to the staged profile, ask Box, then put the file back. */
-function withMutatedProfile(context, mutate) {
+/**
+ * A private copy of the staged Box home, per check.
+ *
+ * NOT mutate-in-place-and-restore. That was the first shape and it corrupted the staging: a run that
+ * started a second suite over the same directory - which a recursive check did, once - left a mutated
+ * profile behind, and the next eleven checks failed on a TOML parse error that pointed at the mutation
+ * rather than at the cause. The backup was restored faithfully; the problem was that two runs believed
+ * they owned the same file.
+ *
+ * A copy per check means an interrupted run, a timeout or a crash leaves the shared staging untouched,
+ * and two runs cannot see each other. The cost is seven small files.
+ */
+function privateCopy(context, id) {
   const paths = stagingPaths();
-  const backup = paths.profile + ".orig";
-  copyFileSync(paths.profile, backup);
+  const suffix = id.replace(/[^a-z0-9-]/gi, "-");
+  const home = paths.home + "-exec-" + suffix;
+  rmSync(home, { recursive: true, force: true });
+  cpSync(paths.home, home, { recursive: true });
+  return {
+    home,
+    profile: join(home, "profiles", context.name, "profile.toml"),
+    plugin: join(home, "plugins", "keychain", "plugin.toml"),
+    /** The projection is a sibling of the Box home, so a copy has to be one too. */
+    projection: paths.home + "-exec-" + suffix + "-projection",
+    cleanup() {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(paths.home + "-exec-" + suffix + "-projection", { recursive: true, force: true });
+    },
+  };
+}
+
+/** Ask Box about a private copy, with the profile's storage sources pointed at that copy. */
+function askBox(context, copy, file, text) {
+  writeFileSync(file, text);
+  const output = execFileSync(
+    context.machine.box,
+    ["profile", "show", context.name],
+    {
+      cwd: context.root,
+      encoding: "utf8",
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 8 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        BOX_HOME: copy.home,
+        HOME: process.env.HOME,
+        PATH: stagingPaths().readerDir + ":" + (process.env.PATH ?? "/usr/bin:/bin"),
+      },
+    },
+  ).toString();
+  return { failed: false, stdout: output, stderr: "" };
+}
+
+/**
+ * Apply a mutation to a private profile copy and ask Box.
+ *
+ * The mutation receives `copy` as well as the text, because one check needs to know the COPY's Box home -
+ * deriving it from a path in the text works for the shared layout and is wrong for a copy, whose home
+ * carries an `-exec-<id>` suffix. Measured: the derived path landed outside the copy's home, so Box
+ * accepted a profile the check believed violated the rule.
+ */
+function withMutatedProfile(context, id, mutate) {
+  const copy = privateCopy(context, id);
   try {
-    writeFileSync(paths.profile, mutate(readFileSync(paths.profile, "utf8")));
-    return box(context, ["profile", "show", context.name], { allowFailure: true });
+    const original = readFileSync(copy.profile, "utf8");
+    const mutated = mutate(original, copy);
+    if (mutated === original) {
+      throw new Error("the mutation changed nothing, so this check would be measuring the unmodified profile");
+    }
+    return askBoxSafely(context, copy, copy.profile, mutated);
   } finally {
-    copyFileSync(backup, paths.profile);
-    unlinkSync(backup);
+    copy.cleanup();
   }
 }
 
-/** Apply a mutation to the staged plugin, ask Box, then put the file back. */
-function withMutatedPlugin(context, mutate) {
-  const file = stagingPaths().plugins + "/keychain/plugin.toml";
-  const backup = file + ".orig";
-  copyFileSync(file, backup);
+/** Apply a mutation to a private plugin copy and ask Box. */
+function withMutatedPlugin(context, id, mutate) {
+  const copy = privateCopy(context, id);
   try {
-    writeFileSync(file, mutate(readFileSync(file, "utf8")));
-    return box(context, ["profile", "show", context.name], { allowFailure: true });
+    const original = readFileSync(copy.plugin, "utf8");
+    const mutated = mutate(original);
+    if (mutated === original) {
+      throw new Error("the mutation changed nothing, so this check would be measuring the unmodified plugin");
+    }
+    writeFileSync(copy.plugin, mutated);
+    return askBoxSafely(context, copy, copy.plugin, mutated);
   } finally {
-    copyFileSync(backup, file);
-    unlinkSync(backup);
+    copy.cleanup();
+  }
+}
+
+/** Run Box, turning a non-zero exit into the object shape the assertions expect. */
+function askBoxSafely(context, copy, file, text) {
+  try {
+    return askBox(context, copy, file, text);
+  } catch (error) {
+    return { failed: true, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") };
   }
 }
 
@@ -80,7 +155,7 @@ export const checks = [
     kind: "exec",
     skip: skipUnlessStaged,
     run(context) {
-      const output = withMutatedProfile(context, (text) =>
+      const output = withMutatedProfile(context, "table-declared-twice", (text) =>
         text + '\n[filesystem]\ndeny = ["/nonexistent-second-table"]\n',
       );
       // Box's message for this is a TOML duplicate-key error, so the assertion is on the table name
@@ -98,29 +173,30 @@ export const checks = [
     kind: "exec",
     skip: skipUnlessPi,
     run(context) {
-      const paths = stagingPaths();
-      const file = paths.profile;
-      const backup = file + ".orig";
-      copyFileSync(file, backup);
+      // A private copy, for the same reason every other mutation here uses one: an interrupted run must
+      // not leave the shared staging holding a profile whose route points at a keychain item that does
+      // not exist, because the next eleven checks would then fail on a B0113 that they did not cause.
+      const copy = privateCopy(context, "unresolvable-reference");
       try {
-        const original = readFileSync(file, "utf8");
+        const original = readFileSync(copy.profile, "utf8");
         const mutated = original.replace(
           /^secret\.ref\s*=\s*"keychain:\/\/([^"]+)"/m,
           'secret.ref = "keychain://pi-box-profile-definitely-absent"',
         );
         /*
-         * ASSERT the mutation landed. A `replace` whose pattern misses returns the input unchanged,
-         * and the check then runs the REAL profile, sees it start, and reports a failure about Box
-         * rather than about its own fixture. That happened while this suite was being written, which is
-         * why the assertion is here rather than a comment saying the pattern matters.
+         * ASSERT the mutation landed. A `replace` whose pattern misses returns the input unchanged, and
+         * the check then runs the REAL profile, sees it start, and reports a failure about Box rather than
+         * about its own fixture. That happened while this suite was being written, which is why the
+         * assertion is here rather than a comment saying the pattern matters.
          */
         if (mutated === original) {
           throw new Error(
             "the mutation matched nothing, so this check would be measuring the unmodified profile. " +
-              "The route file's spelling has changed: " + (original.match(/^secret\.ref\s*=.*$/m)?.[0] ?? "no secret.ref line found"),
+              "The route file's spelling has changed: " +
+              (original.match(/^secret\.ref\s*=.*$/m)?.[0] ?? "no secret.ref line found"),
           );
         }
-        writeFileSync(file, mutated);
+        writeFileSync(copy.profile, mutated);
         let output;
         try {
           output = {
@@ -134,8 +210,8 @@ export const checks = [
               stdio: ["ignore", "pipe", "pipe"],
               env: {
                 ...process.env,
-                BOX_HOME: paths.home,
-                PATH: paths.readerDir + ":" + (process.env.PATH ?? "/usr/bin:/bin"),
+                BOX_HOME: copy.home,
+                PATH: stagingPaths().readerDir + ":" + (process.env.PATH ?? "/usr/bin:/bin"),
               },
             }),
             stderr: "",
@@ -158,8 +234,7 @@ export const checks = [
         }
         return "refused with " + (/error\[B\d+\]/.exec(text)?.[0] ?? "a credential error");
       } finally {
-        copyFileSync(backup, file);
-        unlinkSync(backup);
+        copy.cleanup();
       }
     },
   },
@@ -173,7 +248,7 @@ export const checks = [
     kind: "exec",
     skip: skipUnlessStaged,
     run(context) {
-      const output = withMutatedPlugin(context, (text) =>
+      const output = withMutatedPlugin(context, "reader-in-workspace", (text) =>
         text.replace(
           /^program\s*=\s*"[^"]*"/m,
           'program = "keychain-secret"',
@@ -195,7 +270,7 @@ export const checks = [
     kind: "exec",
     skip: skipUnlessStaged,
     run(context) {
-      const output = withMutatedProfile(context, (text) =>
+      const output = withMutatedProfile(context, "options-placeholder", (text) =>
         text.replace(
           "[project]",
           '[options]\n"keychain.reader" = "${{ home }}/.local/bin/keychain-secret"\n\n[project]',
@@ -215,12 +290,29 @@ export const checks = [
     skip: skipUnlessStaged,
     run(context) {
       const paths = stagingPaths();
-      const output = withMutatedProfile(context, (text) =>
-        text.replace(
-          new RegExp(paths.projection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"),
-          paths.home + "/projection",
-        ),
-      );
+      /*
+       * The source is taken from the TEXT being mutated rather than from `stagingPaths()`. A private copy
+       * has its own Box home, so a path read from the shared staging names a directory the copy never
+       * mentions - and the mutation would then change nothing while the check reported that Box accepted a
+       * profile it was never shown.
+       */
+      /*
+       * The projection is moved INTO the private copy's Box home, which is the violation: "box copies no
+       * file from there". The destination comes from the TEXT being mutated rather than from
+       * `stagingPaths()`, because a private copy has its own home - a path read from the shared staging
+       * would name a directory the copy never mentions, so the mutation would change nothing while the
+       * check reported that Box accepted a profile it was never shown. Measured exactly that way.
+       */
+      const output = withMutatedProfile(context, "storage-in-box-home", (text, copy) => {
+        const sources = [...text.matchAll(/^source\s*=\s*"([^"]*-projection\/[^"]*)"/gm)].map((found) => found[1]);
+        if (sources.length === 0) throw new Error("the profile names no projection source, so nothing can be moved");
+        const projectionDir = sources[0].replace(/\/[^/]+$/, "");
+        // The COPY's own home, passed in rather than derived: a copy's home carries an `-exec-<id>` suffix,
+        // and a path derived from the text names the shared staging, which the copy never mentions - so
+        // the mutation would move the files somewhere legal and the check would read that as Box tolerating
+        // a violation. Measured exactly that way.
+        return text.replaceAll(projectionDir, copy.home + "/projection");
+      });
       return "refused: " + refusedNaming(output, "box home");
     },
   },
