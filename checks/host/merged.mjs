@@ -114,6 +114,30 @@ export function skipUnlessStaged(context) {
   return undefined;
 }
 
+/**
+ * A check that RUNS the profile needs pi as well, and that is a different prerequisite.
+ *
+ * `box profile show` resolves a profile without starting anything, so it needs no agent. `box run` has
+ * to resolve `@box/pi`, whose command names `tool.pi.root` - and on a machine with no pi the refusal is
+ * *"`tool.pi.root` names no `[tool.pi]` with a `program` that this host has"*, which names neither this
+ * repository nor pi.
+ *
+ * Measured on a GitHub macOS runner: no pi, so every `box run` check failed on that message while
+ * `box profile show` passed. Treating that as a failure would make CI red for a missing optional tool and
+ * teach a contributor to ignore the job; treating it as a skip says exactly what was not verified.
+ */
+export function skipUnlessPi(context) {
+  const staged = skipUnlessStaged(context);
+  if (staged !== undefined) return staged;
+  if (context.machine.pi === undefined) {
+    return (
+      "no pi on PATH, and @box/pi resolves the agent through tool.pi.root, so a run cannot start. " +
+        "Install pi from npm to verify this one."
+    );
+  }
+  return undefined;
+}
+
 export const checks = [
   {
     id: "box-accepts-the-profile",

@@ -56,6 +56,21 @@ jobs:
           brew install --cask strands-agents/tap/box
           box --version
 
+      # pi from npm, not the managed installer: @box/pi resolves the agent through `tool.pi.root` and
+      # runs `<root>/cli.js`, and the managed installer puts a /bin/sh launcher there instead. Without
+      # pi, every check that RUNS the profile skips - measured on this workflow, which is why the
+      # install is here rather than listed as an optional extra.
+      - name: Install pi
+        run: |
+          npm install --global @earendil-works/pi-coding-agent
+          pi --version
+          # `readlink -f` does not exist on macOS, so the executable is resolved with node. What is
+          # asserted is the property @box/pi depends on: a cli.js beside the resolved executable.
+          REAL=$(node -e 'console.log(require("node:fs").realpathSync(process.argv[1]))' "$(command -v pi)")
+          echo "pi resolves to $REAL"
+          test -f "$(dirname "$REAL")/cli.js" \
+            || { echo "pi is not an npm install: no cli.js beside $REAL, and @box/pi runs <root>/cli.js"; exit 1; }
+
       # A keychain of its own, so the run never touches a login keychain and never leaves one behind.
       # The items are test values: what is verified is that one service/account pair resolves and that a
       # reference to an absent one is refused, not what any particular key is.

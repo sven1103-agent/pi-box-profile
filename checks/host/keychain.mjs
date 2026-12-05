@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { skipUnlessStaged, scratchHome } from "./merged.mjs";
+import { skipUnlessPi, skipUnlessStaged, scratchHome } from "./merged.mjs";
 import { stagingPaths } from "../prepare.mjs";
 
 /** The keychain FILE the reader reads. Named, never left to the search list. */
@@ -151,7 +151,9 @@ export const checks = [
       "run that cannot read one stops with B0113 before the agent starts. This is the only check that " +
       "proves the keychain, the reader, the plugin and the routes agree.",
     kind: "host",
-    skip: skipWithoutKeychain,
+    skip(context) {
+      return skipWithoutKeychain(context) ?? skipUnlessPi(context);
+    },
     run(context) {
       // A run that stops at C1 still exits non-zero, so its output is the evidence and its exit code
       // is not. `describeRunEnd` is what separates "could not read a secret" from "could not bind a

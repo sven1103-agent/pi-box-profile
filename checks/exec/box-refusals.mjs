@@ -19,7 +19,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { stagingPaths } from "../prepare.mjs";
-import { box, skipUnlessStaged } from "../host/merged.mjs";
+import { box, skipUnlessPi, skipUnlessStaged } from "../host/merged.mjs";
 
 /** Apply a mutation to the staged profile, ask Box, then put the file back. */
 function withMutatedProfile(context, mutate) {
@@ -96,7 +96,7 @@ export const checks = [
       "does not start. Confirming Box refuses HERE is what makes the real keychain check meaningful - " +
       "if a missing item were tolerated, that check could pass while the session failed later.",
     kind: "exec",
-    skip: skipUnlessStaged,
+    skip: skipUnlessPi,
     run(context) {
       const paths = stagingPaths();
       const file = paths.profile;
