@@ -89,7 +89,9 @@ jobs:
           for service in litellm openrouter opencode-go-private; do
             security add-generic-password -s "$service" -a "$(whoami)" -w "ci-fixture-not-a-key" "$KEYCHAIN"
           done
-          echo "PI_CENTRAL_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          # The reader's own variable. Named here rather than relying on the default, so the checks exercise
+          # the override path a real installation with keys elsewhere would use.
+          echo "PI_BOX_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
       - name: Stage the profile
         run: node checks/prepare.mjs --clean

@@ -165,4 +165,36 @@ export const checks = [
       return "old name refused with a reason; PI_BOX_KEYCHAIN is what is read";
     },
   },
+  {
+    id: "ci-sets-the-variable-the-reader-reads",
+    title: "The workflow provisions the keychain under the variable name the reader actually reads",
+    why:
+      "The rename from PI_CENTRAL_KEYCHAIN to PI_BOX_KEYCHAIN was made in the reader and the workflow was " +
+      "not updated, so CI exported a name nothing reads: four keychain checks silently became skips and the " +
+      "run stayed green. A skip is not a failure, which is what made it invisible - and the same thing " +
+      "would happen to any installation following an older README.",
+    kind: "static",
+    run({ root }) {
+      const workflow = readFileSync(join(root, ".github", "workflows", "checks.yml"), "utf8");
+      const exported = [...new Set([...workflow.matchAll(/echo "([A-Z][A-Z0-9_]*)=/g)].map((found) => found[1]))];
+      const reader = readFileSync(join(root, "plugin", "keychain", "keychain-secret"), "utf8");
+      const read = /file=\$\{([A-Z][A-Z0-9_]*):-/.exec(reader)?.[1];
+      if (read === undefined) throw new Error("the reader names no override variable, so there is nothing to compare");
+
+      const wrong = exported.filter((name) => name.includes("KEYCHAIN") && name !== read);
+      if (wrong.length > 0) {
+        throw new Error(
+          "the workflow exports " + wrong.join(", ") + " but the reader reads " + read + ". The keychain checks " +
+            "would skip, and a skip keeps the run green.",
+        );
+      }
+      if (!exported.includes(read)) {
+        throw new Error(
+          "the workflow never exports " + read + ", so it relies on the default keychain file - which a runner " +
+            "does not have. The four keychain checks would skip.",
+        );
+      }
+      return "workflow exports " + read + ", the variable the reader reads";
+    },
+  },
 ];
