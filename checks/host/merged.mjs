@@ -143,9 +143,9 @@ export const checks = [
     id: "box-accepts-the-profile",
     title: "Box resolves the profile for a project folder, so it loads before any session starts",
     why:
-      "A profile Box refuses is refused at session launch, and Pi Central must not fall back to a " +
-      "shipped default - so the refusal reaches a reader as a failed session rather than as a profile " +
-      "problem. Checking here moves it to the place it can be fixed.",
+      "A profile Box refuses is refused at session launch. Anything launching Box must not quietly fall " +
+      "back to a different one, so the refusal reaches a reader as a failed session rather than as a " +
+      "profile problem. Checking here moves it to the place it can be fixed.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {

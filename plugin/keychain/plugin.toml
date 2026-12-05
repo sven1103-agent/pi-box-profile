@@ -55,12 +55,13 @@ command = ["${{ inputs.keychain.reader }}", "{ref}"]
 
 [env]
 # The reader names a keychain FILE by default, so it never consults the user-wide search
-# list. This passes the override through for anyone who keeps keys elsewhere.
+# list. This passes the override through for anyone who keeps keys elsewhere. Optional: unset
+# means ~/.agent/agent.keychain-db either way, never the search list.
 #
 # Unset, `security` walks the search list, which starts with login.keychain-db: macOS then
 # puts a password dialog in front of a lookup that only wanted an item from the agent
 # keychain, and a sandboxed reader without a plist grant never sees it at all.
-PI_CENTRAL_KEYCHAIN = { from = "env:PI_CENTRAL_KEYCHAIN" }
+PI_BOX_KEYCHAIN = { from = "env:PI_BOX_KEYCHAIN" }
 
 [protect]
 # The keychain FILES, and this is the part that matters. A secret source protects its own

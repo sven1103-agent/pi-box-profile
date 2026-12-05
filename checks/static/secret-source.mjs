@@ -132,4 +132,37 @@ export const checks = [
       return paths.length + " protected paths: " + paths.join(", ");
     },
   },
+  {
+    id: "reader-refuses-its-renamed-variable",
+    title: "The reader fails on its old variable name instead of silently reading a different secret",
+    why:
+      "The variable was called PI_CENTRAL_KEYCHAIN and is now PI_BOX_KEYCHAIN. If the old name were simply " +
+      "ignored, the reader would fall back to the default file - and if that file holds an item with the " +
+      "same service name it returns a DIFFERENT SECRET with no error. A wrong key is worse than a missing " +
+      "one: it surfaces as an authentication failure at a provider and reads as a bad credential. Measured " +
+      "by running the old name against a keychain that held the same services.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "plugin", "keychain", "keychain-secret"), "utf8");
+      if (!/PI_CENTRAL_KEYCHAIN/.test(text)) {
+        throw new Error(
+          "the reader does not mention PI_CENTRAL_KEYCHAIN at all, so a reader still exporting the old name " +
+            "gets no warning and a fallback lookup",
+        );
+      }
+      // It must be a REFUSAL: named in a fail, before the file is resolved.
+      const guard = /if \[ -n "\$\{PI_CENTRAL_KEYCHAIN:-\}" \]; then\s*\n\s*fail /.exec(text);
+      if (guard === null) {
+        throw new Error(
+          "the old variable is mentioned but not refused. It has to be an explicit fail before the keychain " +
+            "file is chosen, or the run continues with the default file.",
+        );
+      }
+      // And the new name is what is actually read.
+      if (!/file=\$\{PI_BOX_KEYCHAIN:-/.test(text)) {
+        throw new Error("the reader does not read PI_BOX_KEYCHAIN, so the rename is half done");
+      }
+      return "old name refused with a reason; PI_BOX_KEYCHAIN is what is read";
+    },
+  },
 ];

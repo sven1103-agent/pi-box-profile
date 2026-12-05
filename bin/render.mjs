@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The name the profile is installed under, and the name Pi Central is pointed at. */
+/** The name the profile is installed under, and the name a launcher passes to Box. */
 export const PROFILE_NAME = "pi-box-profile";
 
 /** The model a boxed session starts on when nothing else is named. */

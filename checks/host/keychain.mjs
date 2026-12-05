@@ -24,7 +24,7 @@ import { stagingPaths } from "../prepare.mjs";
 
 /** The keychain FILE the reader reads. Named, never left to the search list. */
 export function keychainFile() {
-  return process.env.PI_CENTRAL_KEYCHAIN ?? join(homedir(), ".agent", "agent.keychain-db");
+  return process.env.PI_BOX_KEYCHAIN ?? join(homedir(), ".agent", "agent.keychain-db");
 }
 
 /** The reader this repository installs, from the repository rather than from a copy on PATH. */
@@ -54,7 +54,7 @@ export function readThroughReader(context, reference) {
       timeout: 15_000,
       killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PI_CENTRAL_KEYCHAIN: keychainFile() },
+      env: { ...process.env, PI_BOX_KEYCHAIN: keychainFile() },
     });
     return { bytes: Buffer.byteLength(value.replace(/\n$/, "")), error: undefined };
   } catch (error) {
@@ -67,7 +67,7 @@ function skipWithoutKeychain(context) {
   const staged = skipUnlessStaged(context);
   if (staged !== undefined) return staged;
   if (!existsSync(keychainFile())) {
-    return "no keychain at " + keychainFile() + ". Point PI_CENTRAL_KEYCHAIN at one, or create it.";
+    return "no keychain at " + keychainFile() + ". Point PI_BOX_KEYCHAIN at one, or create it.";
   }
   return undefined;
 }
@@ -84,9 +84,9 @@ export const checks = [
     skip: skipWithoutKeychain,
     run(context) {
       const text = readFileSync(reader(context), "utf8");
-      if (!/PI_CENTRAL_KEYCHAIN:-/.test(text)) {
+      if (!/PI_BOX_KEYCHAIN:-/.test(text)) {
         throw new Error(
-          "the reader has no default keychain file, so an unset PI_CENTRAL_KEYCHAIN falls back to the " +
+          "the reader has no default keychain file, so an unset PI_BOX_KEYCHAIN falls back to the " +
             "search list and puts a login-keychain dialog in front of a provider-key lookup",
         );
       }

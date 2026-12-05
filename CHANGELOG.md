@@ -9,6 +9,6 @@ One line per change, and the issue number when one exists.
 - The profile: `@box/pi` under Strands Box, the host's credential surfaces closed through
   `[filesystem] deny`, and pi's provider, model and tool settings carried past the pack's filter.
 - A keychain secret source, so provider keys stay on the host and the box holds a placeholder.
-- The README credits Strands Box, pi and Pi Central, with the launch path beside it.
+- The keychain override is `PI_BOX_KEYCHAIN`; the old name is refused rather than ignored.
 - A five-kind check suite: `static`, `render`, `host`, `exec` and `runner`, each stating what it
   needs and why a skip is a skip.

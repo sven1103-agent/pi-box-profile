@@ -1,11 +1,11 @@
 # pi-box-profile
 
-A working [Strands Box](https://github.com/strands-agents/box) profile for the [pi coding agent](https://pi.dev), and the profile [Pi Central](https://github.com/sven1103-agent/pi-central) launches sessions under.
+A working [Strands Box](https://github.com/strands-agents/box) profile for the [pi coding agent](https://pi.dev).
 
 [Strands Box](https://strandsagents.com/box) runs an AI agent in a sandbox that restricts what it can execute, read, write and reach on the network. A **profile** is how you tell it what this particular agent may do, and a Box profile is a self-contained document: the deny lists, the routes, the agent command and its storage. This repository is one such document, written for pi, with the suite that proves it still holds.
 
 If you want to see whether a real Box profile is something you could run: the document is
-[`profile/profile.toml`](profile/profile.toml), it resolves against box 0.3.3, and CI runs it on macOS against a real keychain. If Pi Central sent you here, [skip to the install](#install-the-profile).
+[`profile/profile.toml`](profile/profile.toml), it resolves against box 0.3.3, and CI runs it on macOS against a real keychain.
 
 A Box profile is also a document whose failures are all silent: Box accepts one that reaches no host, starts pi with no models, denies nothing for reading while denying it for writing, or carries a credential for a provider it has no route for. That is why the suite sits beside the profile, and why "make sure it still holds" below is not optional advice. For why the profile is shaped this way, read [`docs/TRAPS.md`](docs/TRAPS.md) and the records in [`docs/decisions/`](docs/decisions/).
 
@@ -53,11 +53,11 @@ security set-keychain-settings ~/.agent/agent.keychain-db   # no auto-lock timeo
 It locks on reboot; `security unlock-keychain ~/.agent/agent.keychain-db` unlocks it, once per boot
 rather than once per session.
 
-**Keys kept elsewhere.** Set `PI_CENTRAL_KEYCHAIN` to an absolute path and the reader uses that file
+**Keys kept elsewhere.** Set `PI_BOX_KEYCHAIN` to an absolute path and the reader uses that file
 instead:
 
 ```sh
-export PI_CENTRAL_KEYCHAIN=$HOME/.other/keychain-db
+export PI_BOX_KEYCHAIN=$HOME/.other/keychain-db
 ```
 
 The reader names a file rather than consulting the search list, so an unset variable means
@@ -105,19 +105,21 @@ node bin/render.mjs --name other-name         # render under another [profile] n
 `agent-args` is appended to the pack's own arguments, and `box run <profile> -- ...` is appended after
 that, so a model named here is a default you can still override per run.
 
-## Point Pi Central at it
-
-[Pi Central](https://github.com/sven1103-agent/pi-central) is a local dashboard that orchestrates sandboxed pi sessions across working directories, one sandbox per session. It does not ship a profile — what a session may reach is your governance — so it launches under one you name. This repository is that profile for Box.
-
-From your **Pi Central checkout** — `npm run server` is its script, not this repository's:
+## Run a session
 
 ```sh
-PI_CENTRAL_BOX_PROFILE=pi-box-profile PI_CENTRAL_SANDBOX=box npm run server
+box run pi-box-profile                  # start pi inside the box
+box run pi-box-profile -- --continue    # ...with pi's own flags after `--`
+box profile show pi-box-profile         # resolve it for this directory, start nothing
 ```
 
-The name must be bare. A path is refused with *"must be a bare Box profile name, not a path"*.
+`box run` reads each route's secret before it starts the workload, so a keychain item that is
+missing stops the run there, naming the reference. That is the intended failure: better than an
+authentication error from a provider later.
 
-Every session Pi Central starts then runs under this profile, so the routes and deny lists here are what every session gets. Change them here, re-run `bin/install.sh`, and the next session picks it up.
+Anything that launches Box for you passes the profile **by name** in the same way. This repository
+is the profile, not the launcher, so there is nothing to install into an orchestrator beyond the
+name `pi-box-profile`.
 
 ## Make sure it still holds
 
@@ -212,7 +214,6 @@ second agent directory are what close that gap.
 - **The keychain items.** You create them; the checks verify a lookup resolves and print only a byte
   count.
 - **A provider's model list, captured from its endpoint.** `projection/models.json` is hand-kept.
-- **Pi Central itself.** This is a profile Pi Central launches under.
 
 ## License
 

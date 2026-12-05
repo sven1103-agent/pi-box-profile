@@ -139,10 +139,9 @@ box: error: a profile file that runs by its path declares no `[secret-source.op]
             because a secret source runs a program on the host, outside the box
 ```
 
-**Consequence.** Pi Central renders a profile and hands Box its **path**, so a rendered profile can
-never carry a vault-backed secret. A `keychain://` route only works from a *named* profile in
-`~/.strands/box/profiles/<name>/`, which is what this repository installs and what Pi Central is
-pointed at by name.
+**Consequence.** A tool that renders a profile and hands Box its **path** can never carry a
+vault-backed secret. A `keychain://` route only works from a *named* profile in
+`~/.strands/box/profiles/<name>/`, which is what this repository installs.
 
 ---
 

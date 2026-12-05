@@ -9,7 +9,7 @@
  *   - it said "four kinds" in three places, because a fifth (`runner`) was added afterwards
  *   - it documented `node checks/run.mjs` as "every kind this machine supports", measured at 26 passed
  *     and 15 SKIPPED on a fresh clone, because `checks/prepare.mjs` was never named
- *   - it gave `npm run server` as a command, which is Pi Central's script and not this repository's
+ *   - it gave `npm run server` as a command, which belongs to another project and not to this one
  *   - it listed the install flags by two of their six names
  *   - it never mentioned the model `bin/render.mjs` writes, or that keychain items must be created
  *
@@ -126,10 +126,10 @@ export const checks = [
         );
       }
       // And the override variable, without which a reader whose keys live elsewhere has no way in.
-      if (!/PI_CENTRAL_KEYCHAIN/.test(text)) {
-        throw new Error("the README never mentions PI_CENTRAL_KEYCHAIN, the only way to name another keychain file");
+      if (!/PI_BOX_KEYCHAIN/.test(text)) {
+        throw new Error("the README never mentions PI_BOX_KEYCHAIN, the only way to name another keychain file");
       }
-      return referenced.length + " routed services documented, plus PI_CENTRAL_KEYCHAIN";
+      return referenced.length + " routed services documented, plus PI_BOX_KEYCHAIN";
     },
   },
   {
@@ -174,9 +174,9 @@ export const checks = [
     id: "readme-commands-run-where-it-says",
     title: "No command in the README names an npm script this repository does not have",
     why:
-      "The first README gave `npm run server` to launch Pi Central. That is Pi Central's script; run here " +
-      "it exits with `Missing script`. The command is correct one directory away, which is exactly the " +
-      "kind of error a reader trusts and an author does not notice.",
+      "The first README gave `npm run server` to launch a dashboard. That is another project's script; " +
+      "run here it exits with `Missing script`. The command is correct one directory away, which is " +
+      "exactly the kind of error a reader trusts and an author does not notice.",
     kind: "static",
     run({ root }) {
       const text = readme(root);
@@ -191,13 +191,14 @@ export const checks = [
        */
       const foreign = new Set();
       if (used.includes("server")) {
-        if (/Pi Central checkout/i.test(text)) foreign.add("server");
-        else {
-          throw new Error(
-            "the README runs `npm run server`, which is a Pi Central script, without saying it belongs to a Pi " +
-              "Central checkout. A reader would run it here and get `Missing script`.",
-          );
-        }
+        /*
+         * The exception is withdrawn entirely: this repository no longer documents another project's
+         * commands. A `npm run server` here would be a claim that it works here, and it does not.
+         */
+        throw new Error(
+          "the README runs `npm run server`, which is not a script in this package. A reader would run it " +
+            "here and get `Missing script`.",
+        );
       }
       const unknown = used.filter((name) => !available.has(name) && !foreign.has(name));
       if (unknown.length > 0) {
@@ -227,57 +228,67 @@ export const checks = [
     },
   },
   {
-    id: "readme-credit-the-projects-it-stands-on",
-    title: "The README links Strands Box, pi and Pi Central, so a visitor can place it",
+    id: "readme-credits-the-projects-it-stands-on",
+    title: "The README links Strands Box and pi - the two projects this is a profile of and for",
     why:
-      "This repository is a profile FOR two projects and a launch target for a third. A README that names " +
-      "them without linking them reads as though the profile were self-contained, and the one question a " +
-      "visitor has - is this a real Box profile, and what runs it - goes unanswered. It is a link, not a " +
-      "dependency: nothing here executes because of it.",
+      "The first question about a profile is what it is a profile of. Unlinked, this repository reads as " +
+      "self-contained and the answer is left to be inferred from a file listing. These two links are the " +
+      "whole dependency surface: nothing here is useful without Box, and nothing runs without pi.",
     kind: "static",
     run({ root }) {
       const text = readme(root);
       const required = [
         ["Strands Box", /\[Strands Box\]\(https:\/\/github\.com\/strands-agents\/box\)/],
         ["the pi coding agent", /\[pi coding agent\]\(https:\/\/pi\.dev\)/],
-        ["Pi Central", /\[Pi Central\]\(https:\/\/github\.com\/sven1103-agent\/pi-central\)/],
       ];
       const missing = required.filter(([, pattern]) => !pattern.test(text)).map(([name]) => name);
       if (missing.length > 0) {
         throw new Error(
-          "the README does not link " + missing.join(", ") + ". It is a profile for those projects, and a " +
-            "visitor cannot tell what it is a profile OF without the link.",
+          "the README does not link " + missing.join(", ") + ". It is a profile of and for those projects, " +
+            "and a visitor cannot place it without the link.",
         );
       }
+      return required.length + " projects linked";
+    },
+  },
+  {
+    id: "readme-does-not-depend-on-a-launcher",
+    title: "The README documents no orchestrator, and every command in it runs from this checkout",
+    why:
+      "A profile is a Box document. Describing a particular launcher to start it turns this repository into " +
+      "a second place that has to track another project's flags and variable names as they change, and it " +
+      "implies the profile needs that launcher when it does not - `box run` starts a session on its own. " +
+      "This check exists to keep that boundary, so the next person who thinks a launch section would be " +
+      "helpful has to delete a check to add it.",
+    kind: "static",
+    run({ root }) {
+      const text = readme(root);
       /*
-       * Pi Central must be described as what it is HERE - the thing that launches sessions under this
-       * profile - not merely mentioned in passing. A bare link in the intro satisfies the pattern above
-       * and still leaves a reader in the launch section unsure whether the two are related. Measured: with
-       * only the intro link, the check passed.
+       * Any environment variable carrying another project's name-prefix rather than this one's is the
+       * tell: `FOO_BAR_BAZ=... npm run ...` is a command for a checkout that is not this one. PI_BOX_ is
+       * this repository's own prefix and is fine.
        */
       /*
-       * `(?! [\s\S])` rather than `$` for the end-of-document alternative: with the `m` flag, `$` matches
-       * the end of the heading's OWN line, so the capture came back empty and the check reported the
-       * section missing. The lookahead has to mean "a following heading, or truly nowhere left to go".
+       * The FULL variable name, not its first prefix. Filtering on the prefix `PI` was the bug: this
+       * repository's own variables are `PI_BOX_*`, and everything else under `PI_` belongs to someone
+       * else - so a prefix test let `PI_CENTRAL_BOX_PROFILE` through while the check reported no launcher
+       * variables. Measured on the falsification, which passed for exactly that reason.
        */
-      const centralSection = /## Point Pi Central at it([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1] ?? "";
-      if (centralSection.length === 0) {
-        throw new Error("the README has no 'Point Pi Central at it' section, so the launch path is undocumented");
-      }
-      if (!/PI_CENTRAL_BOX_PROFILE/.test(centralSection)) {
-        throw new Error("the Pi Central section does not name PI_CENTRAL_BOX_PROFILE, the variable that selects this profile");
-      }
-      if (!/\[Pi Central\]\(https:\/\/github\.com\/sven1103-agent\/pi-central\)/.test(centralSection)) {
+      const foreign = [...new Set(
+        [...text.matchAll(/(?:^|[^A-Z0-9_])([A-Z][A-Z0-9_]*_[A-Z0-9_]+)=/gm)].map((found) => found[1]),
+      )].filter((name) => !name.startsWith("PI_BOX_"));
+      if (foreign.length > 0) {
         throw new Error(
-          "the 'Point Pi Central at it' section names Pi Central without linking it, so a reader who reached " +
-            "that section by the anchor has no way to get to the project",
+          "the README sets " + foreign.map((p) => p + "_*").join(", ") + ", which is another project's " +
+            "configuration. A profile is run with `box run <name>`; naming a launcher's variables here makes " +
+            "this repository track that launcher's releases.",
         );
       }
-      // The internal anchor the intro promises must exist, or a reader who follows it lands at the top.
-      if (/\[skip to the install\]\(#install-the-profile\)/.test(text) && !/^## Install the profile$/m.test(text)) {
-        throw new Error("the intro links to #install-the-profile and no such heading exists");
+      // The one command a reader needs, and the property that it needs nothing else.
+      if (!/box run pi-box-profile/.test(text)) {
+        throw new Error("the README never shows `box run pi-box-profile`, so it does not say how to start a session");
       }
-      return required.length + " projects linked, and the launch path names PI_CENTRAL_BOX_PROFILE";
+      return "no launcher variables; `box run` documented as the entry point";
     },
   },
 ];
