@@ -226,4 +226,58 @@ export const checks = [
       return localLinks(readme(root)).length + " local links, all present";
     },
   },
+  {
+    id: "readme-credit-the-projects-it-stands-on",
+    title: "The README links Strands Box, pi and Pi Central, so a visitor can place it",
+    why:
+      "This repository is a profile FOR two projects and a launch target for a third. A README that names " +
+      "them without linking them reads as though the profile were self-contained, and the one question a " +
+      "visitor has - is this a real Box profile, and what runs it - goes unanswered. It is a link, not a " +
+      "dependency: nothing here executes because of it.",
+    kind: "static",
+    run({ root }) {
+      const text = readme(root);
+      const required = [
+        ["Strands Box", /\[Strands Box\]\(https:\/\/github\.com\/strands-agents\/box\)/],
+        ["the pi coding agent", /\[pi coding agent\]\(https:\/\/pi\.dev\)/],
+        ["Pi Central", /\[Pi Central\]\(https:\/\/github\.com\/sven1103-agent\/pi-central\)/],
+      ];
+      const missing = required.filter(([, pattern]) => !pattern.test(text)).map(([name]) => name);
+      if (missing.length > 0) {
+        throw new Error(
+          "the README does not link " + missing.join(", ") + ". It is a profile for those projects, and a " +
+            "visitor cannot tell what it is a profile OF without the link.",
+        );
+      }
+      /*
+       * Pi Central must be described as what it is HERE - the thing that launches sessions under this
+       * profile - not merely mentioned in passing. A bare link in the intro satisfies the pattern above
+       * and still leaves a reader in the launch section unsure whether the two are related. Measured: with
+       * only the intro link, the check passed.
+       */
+      /*
+       * `(?! [\s\S])` rather than `$` for the end-of-document alternative: with the `m` flag, `$` matches
+       * the end of the heading's OWN line, so the capture came back empty and the check reported the
+       * section missing. The lookahead has to mean "a following heading, or truly nowhere left to go".
+       */
+      const centralSection = /## Point Pi Central at it([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1] ?? "";
+      if (centralSection.length === 0) {
+        throw new Error("the README has no 'Point Pi Central at it' section, so the launch path is undocumented");
+      }
+      if (!/PI_CENTRAL_BOX_PROFILE/.test(centralSection)) {
+        throw new Error("the Pi Central section does not name PI_CENTRAL_BOX_PROFILE, the variable that selects this profile");
+      }
+      if (!/\[Pi Central\]\(https:\/\/github\.com\/sven1103-agent\/pi-central\)/.test(centralSection)) {
+        throw new Error(
+          "the 'Point Pi Central at it' section names Pi Central without linking it, so a reader who reached " +
+            "that section by the anchor has no way to get to the project",
+        );
+      }
+      // The internal anchor the intro promises must exist, or a reader who follows it lands at the top.
+      if (/\[skip to the install\]\(#install-the-profile\)/.test(text) && !/^## Install the profile$/m.test(text)) {
+        throw new Error("the intro links to #install-the-profile and no such heading exists");
+      }
+      return required.length + " projects linked, and the launch path names PI_CENTRAL_BOX_PROFILE";
+    },
+  },
 ];

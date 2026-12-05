@@ -1,25 +1,21 @@
 # pi-box-profile
 
-A Strands Box profile for the pi coding agent, plus the checks that keep it honest.
+A working [Strands Box](https://github.com/strands-agents/box) profile for the [pi coding agent](https://pi.dev), and the profile [Pi Central](https://github.com/sven1103-agent/pi-central) launches sessions under.
 
-This is a how-to. It takes you from a clone to a session running under the profile. For why the
-profile is shaped this way, read [`docs/TRAPS.md`](docs/TRAPS.md) and the records in
-[`docs/decisions/`](docs/decisions/).
+[Strands Box](https://strandsagents.com/box) runs an AI agent in a sandbox that restricts what it can execute, read, write and reach on the network. A **profile** is how you tell it what this particular agent may do, and a Box profile is a self-contained document: the deny lists, the routes, the agent command and its storage. This repository is one such document, written for pi, with the suite that proves it still holds.
 
-A Box profile is a document whose failures are all silent: Box accepts a profile that reaches no
-host, starts pi with no models, denies nothing for reading while denying it for writing, or carries a
-credential for a provider it has no route for. That is why the repository ships a check suite beside
-the profile, and why "make sure it still holds" below is not optional advice.
+If you want to see whether a real Box profile is something you could run: the document is
+[`profile/profile.toml`](profile/profile.toml), it resolves against box 0.3.3, and CI runs it on macOS against a real keychain. If Pi Central sent you here, [skip to the install](#install-the-profile).
+
+A Box profile is also a document whose failures are all silent: Box accepts one that reaches no host, starts pi with no models, denies nothing for reading while denying it for writing, or carries a credential for a provider it has no route for. That is why the suite sits beside the profile, and why "make sure it still holds" below is not optional advice. For why the profile is shaped this way, read [`docs/TRAPS.md`](docs/TRAPS.md) and the records in [`docs/decisions/`](docs/decisions/).
 
 ## What it does
 
-A session runs under `@box/pi`, so pi runs inside a Strands Box. The profile closes the host's
-credential surfaces through `[filesystem] deny` — the one place Box enforces a deny for the agent's own
-file tools too.
+A session runs under [`@box/pi`](https://github.com/strands-agents/box/blob/main/resources/packs/pi/pack.toml), so pi runs inside a Strands Box. The profile closes the host's credential surfaces through `[filesystem] deny` — the one place Box enforces a deny for the agent's own file tools too.
 
-Provider keys are never in the box. A route names a `keychain://` reference, and a small plugin reads
-that item on the host, outside the sandbox, with your own sign-in. The agent holds a placeholder and Box
-puts the real key on the request as it leaves.
+Provider keys are never in the box. A route names a `keychain://` reference, and a small **plugin** — Box's word for a program that runs on the host, outside the sandbox, with your own sign-in — reads that item and hands Box the value. Inside the box the variable holds a placeholder, and in [Box's words](https://github.com/strands-agents/box/blob/main/docs/cli/profiles.md#hosts-and-credentials) *"the box puts the real token in its place as a request leaves."* This profile is what wires pi's providers into that mechanism.
+
+That is the whole shape: Box confines, the profile governs, the plugin injects. Nothing here re-implements any of it.
 
 ## Before you start
 
@@ -27,7 +23,7 @@ puts the real key on the request as it leaves.
 | --- | --- | --- |
 | macOS | the reader calls `/usr/bin/security`; Box on Linux reads no keychain | — |
 | Node ≥ 22.19 | `engines` in `package.json`; the scripts and checks are ESM | — |
-| Strands Box | it resolves and runs the profile | `brew install --cask strands-agents/tap/box` |
+| Strands Box | it resolves and runs the profile | `brew install --cask strands-agents/tap/box`, or [the installer](https://github.com/strands-agents/box#install) |
 | pi, from npm | `@box/pi` runs `<root>/cli.js`. The managed installer puts a `/bin/sh` launcher there instead, and the pack then stops at `agent.command.2` | `npm install --global @earendil-works/pi-coding-agent` |
 
 `bin/install.sh` refuses to start without these and names the one that is missing.
@@ -111,6 +107,8 @@ that, so a model named here is a default you can still override per run.
 
 ## Point Pi Central at it
 
+[Pi Central](https://github.com/sven1103-agent/pi-central) is a local dashboard that orchestrates sandboxed pi sessions across working directories, one sandbox per session. It does not ship a profile — what a session may reach is your governance — so it launches under one you name. This repository is that profile for Box.
+
 From your **Pi Central checkout** — `npm run server` is its script, not this repository's:
 
 ```sh
@@ -118,6 +116,8 @@ PI_CENTRAL_BOX_PROFILE=pi-box-profile PI_CENTRAL_SANDBOX=box npm run server
 ```
 
 The name must be bare. A path is refused with *"must be a bare Box profile name, not a path"*.
+
+Every session Pi Central starts then runs under this profile, so the routes and deny lists here are what every session gets. Change them here, re-run `bin/install.sh`, and the next session picks it up.
 
 ## Make sure it still holds
 
