@@ -167,12 +167,12 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | --- | --- | --- |
 | `static` | nothing | does the repository contradict itself |
 | `render` | node | does the renderer produce what the checks assume |
-| `bootstrap` | node, macOS, `sh` | does an install into a clean `HOME` write all four locations |
+| `bootstrap` | node, macOS, `sh` | does the install a reader types write all four locations, and clean up after itself |
 | `host` | `box`, a keychain, a staged profile, `pi` for one check | does Box agree with the profile, and does a real run read every key |
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-58 checks: 25 static, 7 render, 7 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
+63 checks: 29 static, 7 render, 8 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -231,7 +231,8 @@ projection/auth.json         one credential entry per route that carries a secre
 projection/routes.toml       five [egress.<name>] routes: three with a keychain reference, two open
 bin/render.mjs               fills the placeholders and appends the routes
 bin/install.sh               installs under paths you own, then asks Box
-checks/                      the suite: static, render, host, exec and runner
+bin/bootstrap.sh             fetches the tree and execs install.sh, for `curl | sh`
+checks/                      the suite: static, render, bootstrap, host, exec and runner
 ```
 
 The projection is a separate artifact from the profile because `@box/pi` copies neither `models.json`

@@ -282,3 +282,38 @@ exists: a secret source protects its own paths by stopping any grant that reache
 Note the **double brace** in `[protect] paths`: `${{ home }}` is Box's template. A single brace is shell
 interpolation, substitutes nothing, names a directory that does not exist — and a protected path that
 does not exist denies nothing for that run.
+
+---
+
+## 16. Piped into `sh`, `$0` is not your script
+
+**Measured** by running the installer's old repository lookup through a pipe:
+
+```
+$ HOME=/tmp/h9 sh -s -- --no-verify < bin/install.sh
+cp: /tmp/plugin/keychain/keychain-secret: No such file or directory
+$ echo $?
+1
+```
+
+`$(cd "$(dirname "$0")/.." && pwd)` resolved to `/tmp`. Reached through a symlink it resolves to the
+*link's* directory. Both read as a broken repository rather than a broken invocation.
+
+**Consequence.** Anything resolved relative to `$0` has to survive being piped and symlinked. `bin/install.sh`
+resolves through `python3 -c 'os.path.realpath(...)'` and refuses with a message naming the path when it
+cannot; `install-survives-a-symlinked-path` and `bootstrap-needs-no-checkout` fail if that regresses.
+
+## 17. `exec` in a bootstrapper skips its own cleanup trap
+
+**Measured** by counting temporary folders before and after a run:
+
+```
+temp trees before=14 after=14      # after the fix: rm -rf before exit
+temp trees before=13 after=14      # with exec: the EXIT trap never ran
+```
+
+`exec` replaces the process, so `trap ... EXIT` never fires. Fourteen `pi-box-profile.*` folders had
+accumulated, each a full copy of the repository, and nothing failed at any point.
+
+**Consequence.** A bootstrapper that hands off with `exec` must remove its download before doing so, and
+carry the exit code explicitly. `install-leaves-no-download-behind` counts the folders.

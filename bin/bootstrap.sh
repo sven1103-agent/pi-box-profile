@@ -81,10 +81,19 @@ SRC=$(find "$WORK" -mindepth 1 -maxdepth 1 -type d -name 'pi-box-profile-*' | he
 [ -n "$SRC" ] || die 'the tarball did not contain a pi-box-profile-* folder'
 [ -f "$SRC/bin/install.sh" ] || die "no bin/install.sh in the tree at $REF"
 
-# The installer is what decides the layout; this only hands it a checkout it did not have to
-# produce. `exec` so its exit code is this script's, and so a failure inside it is not reported as a
-# successful download.
+# The installer is what decides the layout; this only hands it a checkout it did not have to produce.
 say "install     $SRC/bin/install.sh"
 say ""
+#
+# NOT `exec`, and that is not a style choice. `exec` replaces this process, so the EXIT trap above never
+# runs and every install left its downloaded tree in the temporary directory - measured: fourteen
+# `pi-box-profile.*` folders accumulated, each holding a full copy of the repository. The exit code is
+# carried explicitly instead.
+#
 # shellcheck disable=SC2086 # PASSTHROUGH is deliberately word-split: they are the flags themselves.
-exec sh "$SRC/bin/install.sh" $PASSTHROUGH
+STATUS=0
+sh "$SRC/bin/install.sh" $PASSTHROUGH || STATUS=$?
+# Removed here as well as in the trap, because a reader watching the output should not have to know
+# whether their `sh` runs EXIT traps on the path their shell took.
+rm -rf "$WORK"
+exit "$STATUS"

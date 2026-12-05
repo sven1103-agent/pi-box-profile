@@ -20,7 +20,7 @@
  * The version rule is enforced elsewhere (`bin/check-version.mjs`); this check deliberately does not
  * restate it.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { KINDS } from "../run.mjs";
 
@@ -402,6 +402,55 @@ export const checks = [
         );
       }
       return kinds.length + " kinds, every one requested by a job";
+    },
+  },
+  {
+    id: "readme-counts-the-checks-it-has",
+    title: "The README's check count matches the suite, per kind and in total",
+    why:
+      "This number was wrong twice - it read 41 while 51 ran, then 58 while 62 ran - because a total written " +
+      "into prose is a fact nobody re-reads on the commit that changes it. A count that is too high " +
+      "overstates the coverage and one that is too low sends a reader looking for checks that were removed. " +
+      "Neither fails anything, which is why it needs a check rather than care.",
+    kind: "static",
+    run({ root }) {
+      const text = readme(root);
+      const claimed = /(\d+) checks: ([^.]*?)\./.exec(text);
+      if (claimed === null) {
+        throw new Error("the README states no 'N checks: a, b, c.' total, so there is nothing to compare");
+      }
+      const source = readFileSync(join(root, "checks", "run.mjs"), "utf8");
+      const kinds = [.../export const KINDS = \[([^\]]+)\]/.exec(source)[1].matchAll(/"([a-z]+)"/g)].map((f) => f[1]);
+
+      const actual = {};
+      let total = 0;
+      for (const kind of kinds) {
+        const dir = join(root, "checks", kind);
+        const files = readdirSync(dir).filter((name) => name.endsWith(".mjs"));
+        let count = 0;
+        for (const file of files) {
+          const body = readFileSync(join(dir, file), "utf8");
+          // `id:` at the start of a check object, which is the one-per-check convention the runner documents.
+          count += [...body.matchAll(/^\s{4}id: "/gm)].length;
+        }
+        actual[kind] = count;
+        total += count;
+      }
+
+      const stated = Object.fromEntries(
+        [...claimed[2].matchAll(/(\d+) ([a-z]+)/g)].map((found) => [found[2], Number(found[1])]),
+      );
+      if (Number(claimed[1]) !== total) {
+        throw new Error("the README says " + claimed[1] + " checks; the suite has " + total);
+      }
+      const wrong = kinds.filter((kind) => stated[kind] !== actual[kind]);
+      if (wrong.length > 0) {
+        throw new Error(
+          "the README's per-kind counts are wrong for " + wrong.map((k) => k + " (" + (stated[k] ?? 0) +
+            " stated, " + actual[k] + " actual)").join(", "),
+        );
+      }
+      return total + " checks across " + kinds.length + " kinds, as stated";
     },
   },
 ];

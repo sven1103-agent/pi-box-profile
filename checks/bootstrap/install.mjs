@@ -17,7 +17,7 @@
  * to hold is not "GitHub is up" but "the bootstrapper hands `install.sh` a tree it can use".
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -297,7 +297,50 @@ export const checks = [
       }
     },
   },
+  {
+    id: "install-leaves-no-download-behind",
+    title: "The bootstrapper removes its temporary tree, so repeated installs do not accumulate copies",
+    why:
+      "The bootstrapper downloads the whole repository, and `exec`ing the installer replaces the process — " +
+      "so the EXIT trap that removes the download never ran. Measured: fourteen pi-box-profile.* folders in " +
+      "the temporary directory, each a full copy of the repository. Nothing fails, which is why only a check " +
+      "counting the directories can see it, and why an operator would find out when the disk filled.",
+    kind: "bootstrap",
+    skip: ({ machine: m }) => (m.security === undefined ? "not macOS, and install.sh refuses a non-Darwin host by design" : undefined),
+    run({ root }) {
+      const home = freshHome();
+      const staging = mkdtempSync(join(tmpdir(), "pi-box-leak-"));
+      try {
+        const before = downloadsIn(tmpdir());
+        const body = readFileSync(join(root, "bin", "bootstrap.sh"), "utf8");
+        execFileSync("sh", ["-s", "--", "--ref", "FILE", "--no-verify"], {
+          cwd: staging,
+          env: { ...process.env, HOME: home, PI_BOX_BOOTSTRAP_TARBALL: "file://" + localTarball(root, staging) },
+          input: body,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+          timeout: 120_000,
+        });
+        const after = downloadsIn(tmpdir());
+        if (after > before) {
+          throw new Error(
+            "the bootstrapper left " + (after - before) + " temporary tree(s) in " + tmpdir() + ". Each holds a " +
+              "full copy of the repository. `exec`ing the installer replaces the shell, so an EXIT trap cannot run.",
+          );
+        }
+        return "temporary tree removed (was " + before + ", still " + after + ")";
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+        rmSync(staging, { recursive: true, force: true });
+      }
+    },
+  },
 ];
+
+/** How many downloaded trees the bootstrapper has left in `dir`. */
+function downloadsIn(dir) {
+  return readdirSync(dir).filter((name) => name.startsWith("pi-box-profile.")).length;
+}
 
 /**
  * Pack the repository the way GitHub's tarball does, under a `pi-box-profile-<ref>/` prefix.
