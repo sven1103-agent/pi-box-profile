@@ -1,41 +1,81 @@
 # pi-box-profile
 
-The Strands Box profile I actually run, with the checks that keep it honest.
+A Strands Box profile for the pi coding agent, plus the checks that keep it honest.
 
-A Box profile is a document whose failures are all silent. Box accepts a profile that reaches no host,
-starts pi with no models, denies nothing for reading while denying it for writing, or carries a
-credential for a provider it has no route for. None of those is an error at load. Each is a session
-that does not work, or one that reaches further than its author read.
+This is a how-to. It takes you from a clone to a session running under the profile. For why the
+profile is shaped this way, read [`docs/TRAPS.md`](docs/TRAPS.md) and the records in
+[`docs/decisions/`](docs/decisions/).
 
-So this repository is a profile **and** the suite that proves it. The profile is
-[`profile/profile.toml`](profile/profile.toml) plus [`profile/policy.dw`](profile/policy.dw); the suite
-is [`checks/`](checks).
+A Box profile is a document whose failures are all silent: Box accepts a profile that reaches no
+host, starts pi with no models, denies nothing for reading while denying it for writing, or carries a
+credential for a provider it has no route for. That is why the repository ships a check suite beside
+the profile, and why "make sure it still holds" below is not optional advice.
 
-```
-profile/profile.toml         the template: what is closed, what is open, how pi is configured
-profile/policy.dw            the Dogwood rules - permits for the shell and /dev/null, nothing else
-plugin/keychain/             a secret source: reads one macOS keychain item on the HOST
-projection/models.json       the providers a boxed pi can see, as $VAR placeholders
-projection/auth.json         one credential entry per routed provider
-projection/routes.toml       one [egress.<provider>] per provider: where its key comes from
-bin/render.mjs               fills three placeholders, appends the routes
-bin/install.sh               installs everything under paths you own, then asks Box
-checks/                      the suite: static, render, host and exec
-```
-
-## What it does, in one paragraph
+## What it does
 
 A session runs under `@box/pi`, so pi runs inside a Strands Box. The profile closes the host's
-credential surfaces through `[filesystem] deny`, which is the one place Box enforces a deny for the
-agent's own file tools too. Provider keys are **never in the box**: a route names a `keychain://`
-reference, and a small plugin reads that item on the host, outside the sandbox, with your own sign-in.
-The agent holds a placeholder, and Box puts the real key on the request as it leaves.
+credential surfaces through `[filesystem] deny` — the one place Box enforces a deny for the agent's own
+file tools too.
 
-## Install
+Provider keys are never in the box. A route names a `keychain://` reference, and a small plugin reads
+that item on the host, outside the sandbox, with your own sign-in. The agent holds a placeholder and Box
+puts the real key on the request as it leaves.
+
+## Before you start
+
+| What | Why | Install |
+| --- | --- | --- |
+| macOS | the reader calls `/usr/bin/security`; Box on Linux reads no keychain | — |
+| Node ≥ 22.19 | `engines` in `package.json`; the scripts and checks are ESM | — |
+| Strands Box | it resolves and runs the profile | `brew install --cask strands-agents/tap/box` |
+| pi, from npm | `@box/pi` runs `<root>/cli.js`. The managed installer puts a `/bin/sh` launcher there instead, and the pack then stops at `agent.command.2` | `npm install --global @earendil-works/pi-coding-agent` |
+
+`bin/install.sh` refuses to start without these and names the one that is missing.
+
+## Create the keychain items
+
+Each route with a credential names one keychain item, and nothing here creates them. This is the step
+that is easy to skip, because installing the profile succeeds without it: `install.sh` resolves the
+secret *source* and reads no secret. The miss shows up later, as a run that stops with `B0113` naming
+the reference.
+
+The routes name three services in `~/.agent/agent.keychain-db`:
 
 ```sh
-bin/install.sh --print      # what it would write
-bin/install.sh              # write it, then ask Box to resolve it
+for service in litellm openrouter opencode-go-private; do
+  security add-generic-password -s "$service" -a "$(whoami)" -w "<value>" ~/.agent/agent.keychain-db
+done
+```
+
+If that file does not exist yet, create one first, so provider keys stay out of your login keychain:
+
+```sh
+security create-keychain -p "$(openssl rand -base64 24)" ~/.agent/agent.keychain-db
+security set-keychain-settings ~/.agent/agent.keychain-db   # no auto-lock timeout
+```
+
+It locks on reboot; `security unlock-keychain ~/.agent/agent.keychain-db` unlocks it, once per boot
+rather than once per session.
+
+**Keys kept elsewhere.** Set `PI_CENTRAL_KEYCHAIN` to an absolute path and the reader uses that file
+instead:
+
+```sh
+export PI_CENTRAL_KEYCHAIN=$HOME/.other/keychain-db
+```
+
+The reader names a file rather than consulting the search list, so an unset variable means
+`~/.agent/agent.keychain-db` — never your login keychain, which would put a password dialog in front of
+every provider lookup.
+
+## Install the profile
+
+```sh
+bin/install.sh --print             # render and print everything it would write; writes nothing
+bin/install.sh                     # write it, then ask Box to resolve it
+bin/install.sh --run               # ...then `box run pi-box-profile -- --continue`
+bin/install.sh --name other-name   # install under another profile name
+bin/install.sh --no-verify         # skip `box profile show`
 ```
 
 It writes four places, all yours:
@@ -47,90 +87,132 @@ It writes four places, all yours:
 | `~/.local/bin/keychain-secret` | the reader Box runs on the host |
 | `~/.config/pi-box-profile/projection/` | `models.json` and `auth.json` |
 
-Then point Pi Central at it:
+`--print` still applies the macOS, `/usr/bin/security` and `pi` guards, so it is not a way to inspect
+the profile on Linux.
+
+Re-running `install.sh` overwrites the profile's two files. That is the point: this repository **is**
+the profile, so re-running it is how a change here reaches your machine. Edit the files here, never the
+copy under `~/.strands`.
+
+### The model a session starts on
+
+`bin/render.mjs` writes `litellm/deepseek-ai/DeepSeek-V4.1-Flash-1017` into `agent-args`, because
+`@box/pi` drops `defaultModel` and `enabledModels`, and a boxed pi would otherwise take the first model
+in `models.json`. If that endpoint is not yours, change it before installing:
+
+```sh
+node bin/render.mjs --model provider/model    # or --no-model, and pi takes the first in models.json
+node bin/render.mjs --projection DIR          # point the storage sources somewhere else
+node bin/render.mjs --name other-name         # render under another [profile] name
+```
+
+`agent-args` is appended to the pack's own arguments, and `box run <profile> -- ...` is appended after
+that, so a model named here is a default you can still override per run.
+
+## Point Pi Central at it
+
+From your **Pi Central checkout** — `npm run server` is its script, not this repository's:
 
 ```sh
 PI_CENTRAL_BOX_PROFILE=pi-box-profile PI_CENTRAL_SANDBOX=box npm run server
 ```
 
-**macOS only.** The reader uses `/usr/bin/security`, and Box on Linux reads no keychain. The rest of the
-profile is portable; only the secret source is not, and `install.sh` says so rather than installing
-something that cannot read a key.
+The name must be bare. A path is refused with *"must be a bare Box profile name, not a path"*.
 
-**Requires an npm-installed pi.** `@box/pi` resolves the agent through `tool.pi.root` and runs
-`<root>/cli.js`. The managed installer puts a `/bin/sh` launcher there instead, and the pack stops at
-`agent.command.2`.
-
-## Change something
-
-Edit the files in this repository, never the copy under `~/.strands`. Then:
+## Make sure it still holds
 
 ```sh
-node checks/run.mjs --kind static --kind render   # fast, offline, any OS
-bin/install.sh                                    # copy into place and ask Box
-node checks/run.mjs                               # every kind this machine supports
+npm run check:static    # static and render: offline, any OS, from a fresh clone
+node checks/prepare.mjs # stage the profile into /tmp for the checks that need Box
+npm run check:host      # host and exec: needs box, pi and a keychain
+node checks/run.mjs     # every kind
 ```
 
-Re-running `install.sh` overwrites the profile's two files. That is the point: this repository **is**
-the profile, so re-running it is how a change reaches your machine.
+`host` and `exec` skip until `node checks/prepare.mjs` has staged the profile. A skip on a machine
+that has Box is usually that, not a missing tool — each skip prints its reason.
 
-## The checks
-
-```
-node checks/run.mjs                 every kind this machine supports
-node checks/run.mjs --kind static   what a diff alone can break
-node checks/run.mjs --only routes   one property, by substring
-node checks/run.mjs --list          what exists
-node checks/run.mjs --json          for CI
-```
-
-Four kinds, separated because they need different things:
+### The five check kinds
 
 | Kind | Needs | Answers |
 | --- | --- | --- |
 | `static` | nothing | does the repository contradict itself |
 | `render` | node | does the renderer produce what the checks assume |
-| `host` | `box`, a keychain | does Box agree, and does a real run read every key |
-| `exec` | `box` | does Box still REFUSE the profiles this repository avoids writing |
+| `host` | `box`, a keychain, a staged profile, `pi` for one check | does Box agree with the profile, and does a real run read every key |
+| `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
+| `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-A skipped check prints its reason and is counted separately. A run where everything skipped says
-*"Nothing was verified"* rather than passing quietly.
+41 checks: 15 static, 7 render, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
+silently when it stops holding, and a skip is counted separately from a pass: a run where everything
+skipped prints *"Nothing was verified"* rather than passing quietly.
 
-### Adding a check
+### Runner flags
 
-A check is a module in one of the four folders exporting `checks`, an array of
-`{ id, title, why, kind, run }`. Drop the file in; the runner finds it. Nothing to register.
+```
+node checks/run.mjs                 every kind
+node checks/run.mjs --kind host         one kind; repeat --kind to select several
+node checks/run.mjs --only routes       ids and titles containing a substring
+node checks/run.mjs --list              what exists, without running it
+node checks/run.mjs --json              machine-readable, for CI
+```
 
-- `id` — kebab-case, unique, named for the **property** rather than the mechanism
-- `title` — one sentence a reader who never opens the file can act on
-- `why` — what breaks, **silently**, when this stops holding. Not "for coverage"
-- `run` — `() => void`; throw to fail, return a string to record a note
-- `skip` — optional `(context) => string | undefined`; return the reason
+## Change the profile
 
-**A check that cannot fail is not a check.** Before committing one, break the property and watch it
-fail. [`checks/exec/box-refusals.mjs`](checks/exec/box-refusals.mjs) is the other half of this: it
-mutates a staged profile and asserts Box refuses it, so the passes elsewhere mean something.
+| I want to | Edit |
+| --- | --- |
+| close another path on the host | `[filesystem] deny` in [`profile/profile.toml`](profile/profile.toml) |
+| let a session reach another host | a new `[egress.<name>]` in [`projection/routes.toml`](projection/routes.toml) |
+| give a session another provider | `projection/models.json` and `projection/auth.json`, then a route |
+| keep another pi setting past the pack's filter | the `keep` list in `profile/profile.toml` |
+| change what the box's shell may do | [`profile/policy.dw`](profile/policy.dw) |
 
-## Why the layout is what it is
+A path deny belongs in `[filesystem]`, never in `policy.dw` — a rule there binds only the box's shell,
+so it would confine a shell nobody uses while the agent's own file tools stayed open. Two checks refuse
+that mistake.
 
-Five measured constraints shape this profile, and each cost a debugging session. They are recorded in
-[`docs/TRAPS.md`](docs/TRAPS.md) with the command that produced them:
+When you change a file, add or update a check that can fail, then re-run the suite. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-- A host program may not live in the box home or the workspace — hence `~/.local/bin`.
-- `[options]` takes literal values — hence the reader is declared in the plugin's `search`, not the profile.
-- A storage source may not live in the box home — hence `~/.config`, not `~/.strands/box`.
-- A `[[storage.files]]` row with `keep` refuses `sync` — hence the second agent directory.
-- Bare TOML keys must precede the first table, or they sink into it.
+## When Box refuses the profile
+
+`install.sh` ends with `box profile show <name>`, and Box's message names the key or the path. It is
+usually one of these:
+
+| The message names | Cause | Fix |
+| --- | --- | --- |
+| the box home, or the workspace | a host program or a storage source in a place a box can write | `install.sh` avoids both; you edited a copy under `~/.strands` by hand |
+| `lie in the box home` on a storage source | a projection left inside `~/.strands/box` | re-run `install.sh`; the projection belongs in `~/.config/pi-box-profile/projection/` |
+| `holds a placeholder; a value is literal` | `[options]` was given a `${{ home }}/...` value | name the reader in the plugin's `search` list instead |
+| an unknown key in the *next* table | a bare key written below the first `[table]` | move `plugins`, `packs`, `policies` and `agent-args` to the top |
+| `sync = true` works only on a row without | a `[[storage.files]]` row combining `sync` with `keep` | drop one of the two |
+
+`box profile show` resolves a profile *for a directory* and refuses `$HOME` itself. Run it from this
+repository or any project folder. Full detail, with the command that produced each limit, is in
+[`docs/TRAPS.md`](docs/TRAPS.md).
+
+## What is in here
+
+```
+profile/profile.toml         the template: what is closed, what is open, how pi is configured
+profile/policy.dw            the Dogwood rules: permits for the shell and /dev/null, nothing else
+plugin/keychain/             the secret source; reads one keychain item on the HOST
+projection/models.json       the providers a boxed pi can see, as $VAR placeholders
+projection/auth.json         one credential entry per route that carries a secret
+projection/routes.toml       five [egress.<name>] routes: three with a keychain reference, two open
+bin/render.mjs               fills the placeholders and appends the routes
+bin/install.sh               installs under paths you own, then asks Box
+checks/                      the suite: static, render, host, exec and runner
+```
+
+The projection is a separate artifact from the profile because `@box/pi` copies neither `models.json`
+nor `auth.json`, and its `settings.json` filter drops the provider and the model. Those two files and a
+second agent directory are what close that gap.
 
 ## Not in this repository
 
-- **The keychain items themselves.** Nothing here creates or reads them at install time; `checks/host`
-  verifies a lookup resolves and prints only a byte count.
-- **A provider's model list, captured from its endpoint.** `projection/models.json` is hand-kept. A
-  provider discovered by a pi extension cannot work in a box — the pack's `settings.json` filter drops
-  `extensions` — so its models have to be pinned, and pinning needs a network call this repository does
-  not make at install time.
-- **Pi Central itself.** This is a profile Pi Central launches under, not part of it.
+- **The keychain items.** You create them; the checks verify a lookup resolves and print only a byte
+  count.
+- **A provider's model list, captured from its endpoint.** `projection/models.json` is hand-kept.
+- **Pi Central itself.** This is a profile Pi Central launches under.
 
 ## License
 

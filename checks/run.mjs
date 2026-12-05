@@ -10,14 +10,16 @@
  * load; each is a session that does not work, or one that reaches further than its author
  * read. So the checks are the product, and the profile is the artifact they are about.
  *
- * ## The four kinds, and why they are separate
+ * ## The five kinds, and why they are separate
  *
  *   static   reads the repository alone. Runs anywhere, offline, on any OS. This is the kind
  *            that must never need a keychain, a Box install, or a network.
  *   host     needs a real machine: Box installed, a keychain, pi. Skipped with a stated
  *            reason, never passed silently.
  *   render   runs the renderer and asserts the TOML it produces, on any machine.
- *   exec     runs Box itself. Murders a fixture and proves the refusal names the right key.
+ *   exec     runs Box itself. Mutates a fixture and proves the refusal names the right key.
+ *   runner   runs the runner. A suite cannot see its own harness failing, and a dropped `--kind`
+ *            flag once made CI green on a third of the checks; this kind is why that is visible.
  *
  * A skipped check prints its reason. A suite that reports "all passed" while skipping half its
  * checks is the failure this separation exists to make visible.
@@ -196,7 +198,7 @@ async function main(argv) {
     else if (argument === "--list") flags.list = true;
     else if (argument === "--json") flags.json = true;
     else if (argument === "--help" || argument === "-h") {
-      process.stdout.write("usage: node checks/run.mjs [--kind static|render|host|exec] [--only text] [--list] [--json]\n");
+      process.stdout.write("usage: node checks/run.mjs [--kind static|render|host|exec|runner] [--only text] [--list] [--json]\n");
       return 0;
     } else throw new Error("unknown argument: " + argument);
   }

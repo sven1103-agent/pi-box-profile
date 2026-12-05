@@ -7,7 +7,7 @@
 ## The decision
 
 This repository ships a profile **and** a suite that proves properties of it, and the suite is the more
-important half. Checks are grouped into four kinds by **what they need**, not by what they test, and a
+important half. Checks are grouped into five kinds by **what they need**, not by what they test, and a
 check that cannot fail is treated as a defect.
 
 ## What it rests on
@@ -38,6 +38,9 @@ and the check is worth more than the document because the document is what the c
   would be a second opinion that can disagree with the program that enforces it.
 - `exec` needs `box`. It breaks a staged fixture and asserts Box refuses it, which is the only way a
   pass elsewhere means anything.
+- `runner` needs nothing. It runs the runner, because a suite cannot see its own harness failing: a
+  dropped `--kind` flag made CI report green on a third of the checks, and no other kind could have
+  noticed.
 
 A skip prints its reason and is counted separately, so a run where everything skipped says so rather
 than passing quietly.
