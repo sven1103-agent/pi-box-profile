@@ -1,0 +1,94 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per branch. A profile is a small document; two runs racing on the same ref have nothing to
+# say to each other, and the older one's result is always the misleading one.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Static and render need nothing but node, so they run on every OS. That is deliberate: the two kinds
+  # are where a diff alone can break the profile, and a contributor on Linux must be able to find that
+  # out without a Mac, a Box install or a keychain.
+  offline:
+    name: static + render (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      # No `npm ci`: the repository has no dependencies, by design. A profile whose checks need a
+      # package tree is a profile nobody can verify from a fresh clone.
+      - name: Checks
+        run: node checks/run.mjs --kind static --kind render
+      - name: Version agreement
+        run: node bin/check-version.mjs
+
+  # The checks that need Box itself. A failure here is about the profile meeting the real program, not
+  # about style, so it is a separate job: a red offline job and a red Box job ask for different fixes.
+  #
+  # A keychain is provisioned from a repository secret, because the property worth testing is that a
+  # route's reference RESOLVES - and a fixture keychain with invented items would test the fixture.
+  box:
+    name: host + exec (box, keychain)
+    runs-on: macos-latest
+    needs: offline
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install Strands Box
+        run: |
+          brew install --cask strands-agents/tap/box
+          box --version
+
+      # A keychain of its own, so the run never touches a login keychain and never leaves one behind.
+      # The items are test values: what is verified is that one service/account pair resolves and that a
+      # reference to an absent one is refused, not what any particular key is.
+      - name: Provision a test keychain
+        env:
+          PI_BOX_TEST_KEYCHAIN_PASSWORD: ${{ secrets.PI_BOX_TEST_KEYCHAIN_PASSWORD }}
+        run: |
+          set -eu
+          KEYCHAIN="$RUNNER_TEMP/ci.keychain-db"
+          PASSWORD="${PI_BOX_TEST_KEYCHAIN_PASSWORD:-ci-not-a-secret}"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          # One item per route, with the service the route names. A value that is not a key, because
+          # nothing in this repository may hold one and nothing here calls a provider.
+          for service in litellm openrouter opencode-go-private; do
+            security add-generic-password -s "$service" -a "$(whoami)" -w "ci-fixture-not-a-key" "$KEYCHAIN"
+          done
+          echo "PI_CENTRAL_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Stage the profile
+        run: node checks/prepare.mjs --clean
+
+      # A keychain on CI belongs to a runner with no login session, so the search list is untouched and
+      # every lookup names the file explicitly. That is what the reader's default already does.
+      - name: Checks
+        run: node checks/run.mjs --kind host --kind exec
+
+      - name: Upload the resolved profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-profile
+          path: /tmp/pi-box-profile-check/**
+          if-no-files-found: warn
+          retention-days: 7

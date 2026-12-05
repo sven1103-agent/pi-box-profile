@@ -1,0 +1,198 @@
+# A Strands Box profile for the pi coding agent.
+#
+# TEMPLATE. `bin/render.mjs` fills in the model line and appends the routes from a
+# projection, then `bin/install.sh` copies the result to
+# ~/.strands/box/profiles/<name>/. Do not copy this file by hand: the two markers
+# below are what make it renderable.
+#
+# Verify a rendered profile from a PROJECT directory (never your home):
+#
+#   box profile show <name>
+#
+# REQUIRES an npm-installed pi. @box/pi resolves the agent through tool.pi.root and runs
+# <root>/cli.js. The managed installer puts a /bin/sh launcher there instead and the pack stops.
+#
+# --- TOP-LEVEL KEYS, ALL BEFORE THE FIRST TABLE -----------------------------------------
+#
+# TOML sinks a bare key into whatever table was declared last. `plugins` written after
+# [profile] becomes [profile] plugins, and Box then reports it as an unknown key in the
+# next table it reads. Measured; see docs/TRAPS.md.
+
+plugins  = ["keychain"]
+packs    = ["@box/pi", "@box/git"]
+policies = ["policy.dw"]
+@@MODEL_LINE@@
+
+[profile]
+name = "@@NAME@@"
+
+[project]
+access = "write"
+
+# --- WHAT IS CLOSED ---------------------------------------------------------------------
+#
+# This list is the surface every process in the box keeps to - the agent's own Read and
+# Write tools included - because Box enforces [filesystem] through the mount view. A rule
+# in policy.dw would bind only the box's shell and its Monty interpreter, which is why
+# nothing is denied there.
+#
+# Paths are `${{ home }}/...`, never /Users/<you>/..., so this file is the same on every
+# machine and can be reviewed in a diff.
+
+[filesystem]
+deny = [
+  # SSH: the user's whole world, denied as a DIRECTORY. A list of key names fails open on
+  # the next key nobody predicted.
+  "${{ home }}/.ssh",
+
+  # Git: credential helpers, and a global attributes file that can name a filter driver.
+  "${{ home }}/.gitconfig",
+  "${{ home }}/.gitattributes",
+  "${{ home }}/.config/git",
+
+  # GitHub CLI: its config, its cache in three places, and its state.
+  "${{ home }}/.config/gh",
+  "${{ home }}/.cache/gh",
+  "${{ home }}/.local/share/gh",
+  "${{ home }}/.local/state/gh",
+
+  # npm: commonly holds //registry.example/:_authToken.
+  "${{ home }}/.npmrc",
+
+  # The agent's own keychain, which the secret-source plugin reads on the HOST. Nothing in
+  # the box is granted it, and this deny is what makes that true rather than incidental.
+  "${{ home }}/.agent",
+  "${{ home }}/Library/Keychains",
+
+  # The host's real credentials. @box/pi copies neither auth.json nor models.json, by
+  # design: the profile projects its own two files with $VAR stand-ins.
+  "${{ home }}/.pi/agent/auth.json",
+  "${{ home }}/.pi/agent/models.json",
+]
+
+# `deny_write` takes FOLDERS, and Box checks them against the filesystem at start-up: a
+# path naming an existing FILE is refused outright ("is not a folder"), and an absent
+# folder is accepted but denies nothing. Every entry here is a directory that exists on a
+# machine where pi is installed.
+deny_write = [
+  "${{ home }}/.ssh",
+  "${{ home }}/.agent",
+  "${{ home }}/.pi/agent",
+]
+
+# --- WHAT IS OPEN -----------------------------------------------------------------------
+#
+# The plugin lives outside this directory and its reader is found on PATH, so no absolute
+# program path appears in this file. That is the whole trick that makes it portable:
+# `[options] "keychain.reader"` is refused when it holds a placeholder - measured, "a value
+# is literal" - so the only home-relative way to name a reader is a `search` entry in the
+# plugin itself.
+#
+# No grant on ~/.pi/agent, and that is not an omission. The pack copies AGENTS.md, skills,
+# prompts, themes, keybindings.json and a filtered settings.json into the box's own storage
+# and sets PI_CODING_AGENT_DIR there. A grant on that folder would hand the agent the host's
+# auth.json, and Box refuses it anyway: a storage source may not lie in a write grant.
+
+# git reads the agent's own config, never the host's.
+[tool.git.env]
+GIT_CONFIG_GLOBAL = "${{ home }}/.pi/agent/gitconfig"
+GIT_CONFIG_SYSTEM = "/dev/null"
+
+# --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
+#
+# `agent` is the pack's own: it sets PI_CODING_AGENT_DIR=${{ storage.agent }} and copies the
+# files it knows about into it.
+#
+# `pi` is ours, and PI_CODING_AGENT_DIR is redirected to it in [agent.env] below. A later
+# table wins over an earlier pack's value - measured. The reason is the pack's settings.json
+# filter: a 13-key `keep` allowlist that drops defaultProvider, defaultModel, enabledModels,
+# extensions, codemode and defaultTools. Those are exactly the pi settings a working
+# configuration is made of, so the profile copies settings.json itself with a wider list.
+#
+# Both rows can coexist because their targets differ. Two `[[storage.files]]` rows naming
+# one target, or a target inside another row's target, are REFUSED - measured.
+
+[storage]
+directories = ["agent", "tmp", "pi"]
+
+[[storage.files]]
+source = "${{ home }}/.pi/agent/AGENTS.md"
+target = "pi/AGENTS.md"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ home }}/.pi/agent/skills"
+target = "pi/skills"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ home }}/.pi/agent/prompts"
+target = "pi/prompts"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ home }}/.pi/agent/settings.json"
+target = "pi/settings.json"
+kind = "json"
+optional = true
+# NO `sync = true` here, and it is not an oversight: a row carrying `kind`, `keep`, `set` or
+# `fill` refuses sync - measured, "works only on a row without kind, keep, set, or fill".
+# The copy is therefore taken once; `bin/refresh.sh` rewrites the storage file when the
+# host's settings change.
+#
+# Every key below is one a session's behaviour depends on. `packages` and `extensions` are
+# deliberately ABSENT: they name npm packages and TypeScript files, and the pack's own
+# reasoning for dropping them holds - a box has no npm registry access unless a route is
+# added, and an extension path is host-specific.
+keep = [
+  ["theme"],
+  ["defaultThinkingLevel"],
+  ["modelThinkingLevels"],
+  ["hideThinkingBlock"],
+  ["quietStartup"],
+  ["steeringMode"],
+  ["followUpMode"],
+  ["doubleEscapeAction"],
+  ["editorPaddingX"],
+  ["outputPad"],
+  ["autocompleteMaxVisible"],
+  ["markdown"],
+  ["tuiMode"],
+  ["codemode"],
+  ["defaultTools"],
+  ["defaultProvider"],
+  ["defaultModel"],
+  ["enabledModels"],
+]
+
+# The provider projection: two files @box/pi does not copy at all. `$VAR` in apiKey is not
+# a literal and not optional - Box puts a PLACEHOLDER in the variable and adds the real
+# credential only to a request carrying it, so a literal key is refused at the gateway with
+# `403 blocked by egress control`, which the agent reports as a provider error.
+#
+# Both sources live OUTSIDE ~/.strands/box, and that is measured rather than tidy: Box
+# refuses a storage source inside its own home ("box copies no file from there") and refuses
+# one inside the workspace. ~/.config/pi-box-profile is neither.
+[[storage.files]]
+source = "@@PROJECTION@@/models.json"
+target = "pi/models.json"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "@@PROJECTION@@/auth.json"
+target = "pi/auth.json"
+optional = true
+sync = true
+
+[agent.env]
+PI_CODING_AGENT_DIR = "${{ storage.pi }}"
+
+# --- ROUTES ---------------------------------------------------------------------------
+#
+# Appended by bin/render.mjs from projection/routes.toml: one [egress.<provider>] per
+# provider the projection carries, each with its own keychain item. Nothing here reaches a
+# host without a route.

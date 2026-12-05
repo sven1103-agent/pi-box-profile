@@ -1,0 +1,219 @@
+/**
+ * Assert what the renderer produces, without Box and without a keychain.
+ *
+ * The renderer fills three placeholders. Each one has a failure that is silent at Box start:
+ * an unfilled `@@PROJECTION@@` becomes a literal directory name Box copies nothing from, and a
+ * missing `agent-args` line is legal but means a boxed pi takes whatever model its provider file
+ * lists first - measured, a model the provider listed and did not serve.
+ *
+ * Falsification: delete the leftover-placeholder guard in bin/render.mjs and remove one
+ * `.replace(...)` call; the first check fails with the placeholder's name.
+ */
+import { renderProfile, projectionDir, DEFAULT_MODEL, PROFILE_NAME } from "../../bin/render.mjs";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import * as os from "node:os";
+
+export const checks = [
+  {
+    id: "render-leaves-no-placeholder",
+    title: "A rendered profile carries no @@PLACEHOLDER@@, so no path is called @@PROJECTION@@",
+    why:
+      "Box accepts a profile whose storage source is a literal directory named @@PROJECTION@@ and " +
+      "copies nothing from it. pi then starts with no models, and the message names no file.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home });
+      const leftover = /@@[A-Z_]+@@/.exec(text);
+      if (leftover !== null) throw new Error("rendered output still contains " + leftover[0]);
+      return "no placeholder in the output";
+    },
+  },
+  {
+    id: "render-names-the-projection-by-absolute-path",
+    title: "Both storage sources are absolute paths under the caller's home, outside ~/.strands",
+    why:
+      "Box refuses a storage source inside its own home ('box copies no file from there') and one " +
+      "inside the workspace ('which a box can write'). ~/.config is neither, and a relative path " +
+      "would resolve against the project folder instead.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home });
+      const sources = [...text.matchAll(/^source\s*=\s*"([^"]+)"/gm)].map((found) => found[1]);
+      const offenders = [];
+      for (const source of sources) {
+        // A home-relative source is fine: Box substitutes it, and the pack's own rows use that form.
+        if (source.startsWith("${{ home }}/")) continue;
+        if (!source.startsWith("/")) {
+          offenders.push(source + " is not absolute");
+          continue;
+        }
+        if (source.includes("/.strands/box")) offenders.push(source + " lies inside the Box home, which Box refuses");
+      }
+      if (offenders.length > 0) throw new Error(offenders.join("\n"));
+      const projected = sources.filter((source) => source.includes("/projection/"));
+      if (projected.length !== 2) {
+        throw new Error(
+          "expected two projected storage rows (models.json and auth.json) and found " + projected.length + ". " +
+            "@box/pi copies neither file, so a profile without both starts pi printing 'No models available'.",
+        );
+      }
+      return projected.length + " projection sources under " + projectionDir(home);
+    },
+  },
+  {
+    id: "render-names-the-agent-directory-it-redirects-to",
+    title: "The render enables PI_CODING_AGENT_DIR to the profile's own storage directory",
+    why:
+      "@box/pi sets PI_CODING_AGENT_DIR to a folder whose settings.json it filters through a 13-key " +
+      "allowlist, dropping defaultProvider, defaultModel, enabledModels, codemode and defaultTools. " +
+      "Those are the settings a working configuration is made of, so the profile redirects to a " +
+      "second directory it populates itself.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home });
+      if (!/PI_CODING_AGENT_DIR\s*=\s*"\$\{\{ storage\.pi \}\}"/.test(text)) {
+        throw new Error(
+          "no [agent.env] PI_CODING_AGENT_DIR line naming ${{ storage.pi }}. Without it the agent reads the " +
+            "pack's filtered settings.json and loses its default model and provider.",
+        );
+      }
+      const directories = /^directories\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1] ?? "";
+      if (!directories.includes('"pi"')) {
+        throw new Error("PI_CODING_AGENT_DIR names ${{ storage.pi }} but [storage] directories does not declare it");
+      }
+      // The rows that populate it, and the reason they must be there rather than only the directory.
+      for (const key of ['["defaultProvider"]', '["defaultModel"]', '["enabledModels"]']) {
+        if (!text.includes(key)) throw new Error("the settings keep list does not carry " + key);
+      }
+      return "agent directory redirected, keep list carries provider, model and enabled models";
+    },
+  },
+  {
+    id: "render-model-line-is-overridable",
+    title: "The model is named on agent-args and can still be overridden on the command line",
+    why:
+      "@box/pi drops defaultModel and enabledModels, so a boxed pi takes the first model in " +
+      "models.json - measured, a model the provider listed and did not serve. agent-args APPENDS " +
+      "to the pack's own args, and `box run <profile> -- ...` appends after that, so naming a model " +
+      "here does not take the choice away.",
+    kind: "render",
+    run({ home }) {
+      const withModel = renderProfile({ home });
+      const line = /^agent-args\s*=\s*\[([^\]]*)\]/m.exec(withModel)?.[1];
+      if (line === undefined) throw new Error("the rendered profile names no model, so pi takes the first in models.json");
+      if (!/"--model"/.test(line)) throw new Error("agent-args does not pass --model: " + line);
+      if (!withModel.includes(JSON.stringify(DEFAULT_MODEL))) {
+        throw new Error("agent-args does not name the default model " + DEFAULT_MODEL);
+      }
+
+      const without = renderProfile({ home, model: undefined });
+      if (/^agent-args\s*=/m.test(without)) {
+        throw new Error("--no-model still renders an agent-args line, so the escape hatch does nothing");
+      }
+      return "model defaulted to " + DEFAULT_MODEL + "; --no-model removes the line";
+    },
+  },
+  {
+    id: "render-puts-bare-keys-above-tables",
+    title: "The rendered profile's bare keys all precede its first [table]",
+    why:
+      "The renderer substitutes into the template, so an insertion can move a bare key below a table " +
+      "header even when the template was right. The result is a key sunk into the wrong table.",
+    kind: "render",
+    run({ home }) {
+      const lines = renderProfile({ home }).split("\n");
+      const firstTable = lines.findIndex((line) => /^\s*\[/.test(line));
+      const offenders = [];
+      lines.forEach((line, index) => {
+        if (index <= firstTable) return;
+        if (/^\s*(plugins|packs|policies|agent-args|file-attributes)\s*=/.test(line)) {
+          offenders.push("line " + (index + 1) + ": " + line.trim());
+        }
+      });
+      if (offenders.length > 0) throw new Error(offenders.join("\n"));
+      return "first table at line " + (firstTable + 1) + ", no bare key below it";
+    },
+  },
+  {
+    id: "render-appends-the-routes",
+    title: "Every route in projection/routes.toml reaches the rendered profile",
+    why:
+      "A route is the only thing that lets a box reach a host. A renderer that dropped the file " +
+      "would still produce a profile Box accepts - one that reaches nothing, including the model.",
+    kind: "render",
+    run({ root, home }) {
+      const routes = readFileSync(join(root, "projection", "routes.toml"), "utf8");
+      const names = [...routes.matchAll(/^\[egress\.([A-Za-z0-9_-]+)\]/gm)].map((found) => found[1]);
+      if (names.length === 0) throw new Error("projection/routes.toml declares no route at all");
+      const text = renderProfile({ home });
+      const missing = names.filter((name) => !text.includes("[egress." + name + "]"));
+      if (missing.length > 0) throw new Error("the rendered profile lost " + missing.join(", "));
+      for (const variable of [...routes.matchAll(/^secret\.env\s*=\s*"([^"]+)"/gm)].map((found) => found[1])) {
+        if (!text.includes(variable)) throw new Error("the rendered profile lost the variable " + variable);
+      }
+      return names.length + " routes rendered: " + names.join(", ");
+    },
+  },
+  {
+    id: "render-runs-as-a-program-through-a-symlinked-path",
+    title: "Running bin/render.mjs as a program prints a profile even when the path is a symlink",
+    why:
+      "The obvious main-module guard compares process.argv[1] with import.meta.url, and the two spellings " +
+      "differ whenever a path component is a symlink - on macOS /tmp is a symlink to /private/tmp. The " +
+      "guard then fails, the process exits 0, and a shell redirect writes an EMPTY profile, which Box " +
+      "accepts because an empty TOML document is legal. Measured as an empty `bin/install.sh --print`.",
+    kind: "render",
+    run({ root }) {
+      // The invariant under test is about the SCRIPT entry point, so the check has to run the script
+      // rather than call the function: an import cannot reproduce a mangled argv[1].
+      const script = join(root, "bin", "render.mjs");
+      const run = (cwd, path) =>
+        execFileSync(process.execPath, [path, "--name", "pi-box-profile"], {
+          cwd,
+          encoding: "utf8",
+          timeout: 30_000,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      const direct = run(root, script);
+      if (direct.trim() === "") {
+        throw new Error(
+          "running " + script + " printed nothing and exited 0. The main-module guard did not recognise " +
+            "this module as the program, so a redirect would write an empty profile.",
+        );
+      }
+      if (/@@[A-Z_]+@@/.test(direct)) throw new Error("the program output still carries a placeholder");
+      /*
+       * The same script through a SYMLINKED spelling of the same directory, which is the case the obvious
+       * guard gets wrong. A link is made explicitly rather than relying on `/tmp`, so the check does not
+       * depend on the platform's own layout: on a machine where the repository already sits under a
+       * symlink the direct run is the symlinked one and the comparison would prove nothing.
+       */
+      const linkRoot = join(os.tmpdir(), "pi-box-profile-symlink-check");
+      rmSync(linkRoot, { recursive: true, force: true });
+      mkdirSync(linkRoot, { recursive: true });
+      const link = join(linkRoot, "repo");
+      let linked;
+      try {
+        symlinkSync(root, link);
+        linked = run(link, join(link, "bin", "render.mjs"));
+      } catch (error) {
+        throw new Error(
+          "running the script through a symlinked path failed: " + String(error.message).split("\n")[0] +
+            ". A redirect through such a path would write an empty profile.",
+        );
+      } finally {
+        rmSync(linkRoot, { recursive: true, force: true });
+      }
+      if (linked !== direct) {
+        throw new Error(
+          "the same script under a symlinked path printed " + linked.split("\n").length + " lines against " +
+            direct.split("\n").length + " lines. The main-module guard compares path spellings rather than " +
+            "canonical ones.",
+        );
+      }
+      return "direct and symlinked invocations agree, " + direct.split("\n").length + " lines";
+    },
+  },
+];

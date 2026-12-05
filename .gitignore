@@ -1,0 +1,4 @@
+# Nothing here is generated at commit time: a profile whose checks need a build is a profile nobody can
+# verify from a fresh clone. The only entries are what a local run leaves behind.
+node_modules/
+.DS_Store

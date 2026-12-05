@@ -1,0 +1,19 @@
+{
+  "name": "pi-box-profile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Strands Box profile for the pi coding agent, with the checks that keep it honest",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "check": "node checks/run.mjs",
+    "check:static": "node checks/run.mjs --kind static --kind render",
+    "check:host": "node checks/prepare.mjs --clean && node checks/run.mjs --kind host --kind exec",
+    "check:version": "node bin/check-version.mjs",
+    "render": "node bin/render.mjs",
+    "install-profile": "sh bin/install.sh",
+    "prepare": "node checks/prepare.mjs --clean",
+    "verify": "npm run check:version && npm run check:static"
+  }
+}

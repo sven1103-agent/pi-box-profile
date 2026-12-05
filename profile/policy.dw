@@ -1,0 +1,29 @@
+// The Dogwood rules a box session needs in order to run at all.
+//
+// This file carries NO confinement, on purpose. Box confines in two places and only one of
+// them binds the agent:
+//
+//   - [filesystem] deny in profile.toml is enforced through the mount view, so it binds every
+//     process in the box - the agent's own Read and Write tools included.
+//   - a rule here binds the box's SHELL and its Monty interpreter, and nothing else.
+//
+// So a deny written here confines a shell nobody uses while the agent's file tools stay
+// open: looks migrated, is open. Every path deny belongs in profile.toml. What belongs here
+// is only what a shell needs to exist.
+//
+// Falsification: move a path deny from profile.toml to this file and `checks/host` reports it
+// missing from the merged [agent.filesystem] deny - see checks/static/no-path-denies.mjs.
+
+@id("shell_commands")
+permit (principal, action == Box::Action::"shell:exec", resource);
+
+// Programs redirect to /dev/null constantly. Without this a shell command that does so fails
+// on the redirect rather than on its own work.
+@id("dev_null")
+permit (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write"], resource)
+when { context.input.path == "/dev/null" };
+
+// No network rule. A route in profile.toml is what lets the agent reach a host, and Box
+// generates the connect and request permits for each route itself. A hand-written
+// net:connect permit here would be a second, ungoverned way to reach a host - which is why
+// checks/static/no-network-permits.mjs refuses one.

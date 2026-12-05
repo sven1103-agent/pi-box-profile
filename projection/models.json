@@ -1,0 +1,49 @@
+{
+  "$comment": [
+    "The provider definitions a boxed pi reads, as a projection rather than a copy.",
+    "",
+    "@box/pi does not copy models.json at all, so a box with no projection starts pi printing",
+    "'No models available. Use /login ...'. This file is what closes that gap.",
+    "",
+    "Two rules, both measured, and both silent when broken:",
+    "",
+    "1. apiKey is `$VAR`, never a literal and never a !command. `$VAR` resolves to the",
+    "   placeholder Box provisions; a literal is refused at the gateway with",
+    "   `403 blocked by egress control`, and a `!command` cannot run in a box at all. A",
+    "   `!security find-generic-password` written here is copied faithfully from the host's",
+    "   auth.json and then reproduces C23's zero-models failure.",
+    "",
+    "2. A provider with NO route must not appear here with a credential. pi resolves a model",
+    "   in four steps, and step 3 is the first provider in its built-in defaultModelPerProvider",
+    "   map it has credentials for (openrouter is in that map; most are not). A credentialed but",
+    "   unrouted openrouter therefore WINS the pick and the session dies at the proxy with a",
+    "   `403 ... HTTP Tunneling` that names no host.",
+    "",
+    "checks/static/projection-vars.mjs holds both rules, and checks/host/routes-cover.mjs",
+    "holds rule 2 against the rendered profile."
+  ],
+  "providers": {
+    "litellm": {
+      "api": "openai-completions",
+      "baseUrl": "https://llm.mlcloud.uni-tuebingen.de/v1",
+      "apiKey": "$LITELLM_API_KEY",
+      "models": [
+        { "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017", "contextWindow": 131072 },
+        { "id": "prima", "contextWindow": 131072 },
+        { "id": "claude-deepseek" },
+        { "id": "Qwen/Qwen3.6-35B-A3B" },
+        { "id": "google/gemma-4-31B-it-qat-w4a16-ct" }
+      ]
+    },
+    "opencode-go-private": {
+      "api": "openai-completions",
+      "baseUrl": "https://opencode.ai/zen/go/v1",
+      "apiKey": "$OPENCODE_GO_PRIVATE_API_KEY",
+      "models": [
+        { "id": "kimi-k3" },
+        { "id": "qwen3.7-plus" },
+        { "id": "deepseek-v4-flash" }
+      ]
+    }
+  }
+}

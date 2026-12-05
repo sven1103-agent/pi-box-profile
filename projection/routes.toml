@@ -1,0 +1,60 @@
+# The routes this profile carries: one per provider the projection can reach.
+#
+# A route is the governance part of a Box profile. With none, the box reaches NOTHING -
+# including the model. Each route below names a destination host and where its key comes
+# from; Box substitutes the real secret as the request leaves and the agent holds a
+# placeholder.
+#
+# Two shapes, and writing the second as the first is the mistake to avoid:
+#
+#   [egress.<name>]                     a destination YOU are adding
+#   destinations = ["host"]
+#   secret.ref   = "keychain://item"
+#   secret.env   = "NAME_API_KEY"
+#
+#   [egress.<name>.secret]              a PACK owns this route; override only its secret
+#   ref = "keychain://item"
+#   env = "NAME_API_KEY"
+#
+# The bare form REPLACES a pack's destinations rather than adding to them, and the session
+# then reaches no host at all. @box/pi declares no egress of its own today, so every route
+# here is the first shape - but a pi pack that starts declaring providers makes this file
+# wrong in a way nothing at start-up would report. checks/static/routes-shape.mjs refuses the
+# nested form here for that reason.
+#
+# `secret.env` puts a PLACEHOLDER in the session's environment under that name, which is what
+# a program reading a variable needs. `secret.header` puts it on the outgoing request, which
+# is what an API wanting x-api-key needs. Neither puts the real value in the box.
+#
+# `secret.inject` defaults to phantom: Box adds the credential only to a request that carries
+# the placeholder, and refuses any other request to these destinations. A literal API key in
+# models.json is such a request and is refused with `403 blocked by egress control` - which
+# the agent reports as a provider error, because that is how it is shaped.
+
+[egress.litellm]
+destinations = ["llm.mlcloud.uni-tuebingen.de"]
+secret.ref   = "keychain://litellm"
+secret.env   = "LITELLM_API_KEY"
+
+[egress.openrouter]
+destinations = ["openrouter.ai"]
+secret.ref   = "keychain://openrouter"
+secret.env   = "OPENROUTER_API_KEY"
+
+[egress.opencode-go-private]
+destinations = ["opencode.ai"]
+secret.ref   = "keychain://opencode-go-private"
+secret.env   = "OPENCODE_GO_PRIVATE_API_KEY"
+
+# A package registry and GitHub, with NO credential: the keychain holds no item for either,
+# and Box reports an ungoverned route at start-up - `! route github: ... (no credential, open
+# to every program in the box)`. That is the honest state for a host reached anonymously.
+#
+# The alternative was a route holding a `secret.ref` for an item that does not exist, which
+# makes `box run` stop with `B0113 ... the secret source did not return` before the agent
+# starts. A route with no secret starts; it just reaches the host without one.
+[egress.npm]
+destinations = ["registry.npmjs.org"]
+
+[egress.github]
+destinations = ["github.com", "api.github.com", "codeload.github.com"]

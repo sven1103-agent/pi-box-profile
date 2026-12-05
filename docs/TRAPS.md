@@ -1,0 +1,285 @@
+# Traps
+
+Hard limits this profile is shaped around. Each was measured, on `box 0.3.3` and macOS, and each cost a
+debugging session. The command that produced it is given, because a claim without one is how a
+quotation becomes a premise.
+
+Everything here is a fact about **Box**, not about pi and not about this repository. Where a fact is
+about pi or about `@box/pi`, it says so.
+
+---
+
+## A host program may not live where a box can write
+
+A plugin's reader runs **on the host**, outside the box, with the operator's sign-in. So Box refuses a
+reader that lives anywhere a box could replace it. Measured three ways:
+
+```console
+$ box profile show <name>     # reader at ~/.strands/box/plugins/keychain/keychain-secret
+box: error: ... `inputs.keychain.reader` = "..." lies in the box home, which a box
+            can write; box runs no program from there
+
+$ box profile show <name>     # reader under the current project
+box: error: ... lies in the workspace, which a box can write; box runs no program
+            from there
+
+$ box profile show <name>     # reader at ~/.local/bin/keychain-secret
+✓ Resolves for this directory
+```
+
+The reasoning is stated upstream and it is a promise rather than an obstacle: whatever lets a profile
+name a host program also lets a *project*-supplied one name it.
+
+**What this repository does.** The reader is installed to `~/.local/bin/keychain-secret`, which is
+neither the box home nor the workspace and is already on `PATH` on macOS. The plugin's `search` list
+names it, so a bare `keychain-secret` is found even from a minimal `PATH`.
+
+**Consequence for the checks.** The staging root for `checks/` cannot live in this repository, because
+the repository *is* the workspace when Box runs from it. `checks/prepare.mjs` stages into `/tmp`.
+
+---
+
+## `[options]` takes literal values, so the reader cannot be named portably there
+
+The intuitive way to name a home-relative reader is the profile's `[options]` table. It does not work:
+
+```console
+$ box profile show <name>     # [options] "keychain.reader" = "${{ home }}/.local/bin/keychain-secret"
+box: error: ... `[options] keychain.reader` holds a placeholder; a value is literal
+```
+
+**What this repository does.** The reader is declared through the plugin's own
+`[inputs.keychain.reader] search` list, which *does* accept `${{ home }}/...`. That is the only
+home-relative way to name a host program, and it is why the plugin folder exists as a separate artifact
+rather than the profile naming a program inline.
+
+---
+
+## A storage source may not live in the box home
+
+`[[storage.files]]` is how the provider projection reaches the box. Its `source` is refused if it lies
+inside `~/.strands/box`:
+
+```console
+$ box profile show <name>     # source = "${{ home }}/.strands/box/projection/models.json"
+box: error: ... source /.../projection/models.json (a link to ...) lies in the box
+            home, /.../.strands; box copies no file from there
+```
+
+A relative source is refused too, as "in the workspace, which a box can write".
+
+**What this repository does.** The projection is installed to `~/.config/pi-box-profile/projection/`.
+That is outside the box home, outside the workspace, and outside every write grant.
+
+---
+
+## A `[[storage.files]]` row with `keep` refuses `sync`
+
+The pack's own `settings.json` row carries `sync = true` and no `keep`. Copying that shape with a wider
+`keep` list fails:
+
+```console
+$ box profile show <name>
+box: error: ... `storage.files[N] sync = true` works only on a row without `kind`,
+            `keep`, `set`, or `fill` for now
+```
+
+**What this repository does.** The projection rows (`models.json`, `auth.json`) carry `sync = true` and
+no `keep`; they are plain copies and sync fine. The settings row carries `keep` and **no** `sync`, so
+the copy is taken once. Re-running `bin/install.sh` re-copies the projection; a settings change needs
+the box's storage reset (`box profile reset <name>`) or a fresh profile name.
+
+---
+
+## Two storage rows may not target one file, nor a target inside another row's target
+
+```console
+$ box profile show <name>     # [[storage.files]] target = "agent/settings.json" beside the pack's own row
+box: error: ... `[[storage.files]] target = "agent/settings.json"` is in both
+            @box/pi and the profile; two rows cannot copy to one target or one
+            inside another
+```
+
+**What this repository does.** A second storage directory, `pi`, is declared in `[storage] directories`,
+and `[agent.env] PI_CODING_AGENT_DIR = "${{ storage.pi }}"` redirects pi to it. A later table wins over
+an earlier pack's value — measured. Both targets therefore differ and both rows are accepted.
+
+That redirect is not cosmetic: `@box/pi` filters `settings.json` through a **13-key `keep`
+allowlist** that drops `defaultProvider`, `defaultModel`, `enabledModels`, `codemode` and
+`defaultTools`. Those are exactly the settings a working pi configuration is made of, so the profile
+copies `settings.json` itself with a wider list.
+
+---
+
+## Bare TOML keys must precede the first table
+
+```toml
+[profile]
+name = "x"
+plugins = ["keychain"]     # becomes [profile] plugins, and Box reports an unknown key elsewhere
+```
+
+TOML sinks a bare key into whatever table was declared last. Box then reports it as an unknown key in
+the *next* table it reads, so the message names neither `plugins` nor the line that sank it.
+
+**What this repository does.** `plugins`, `packs`, `policies` and `agent-args` sit at the top, above
+`[profile]`. `checks/static/profile-shape.mjs` fails if one moves below the first table, and
+`checks/render/render.mjs` fails if the *rendered* output has one there — the renderer inserts into the
+middle of the file, so a correct template is not sufficient.
+
+---
+
+## A profile that runs by its path chooses no host program
+
+`box profile show ./some/file.toml` refuses both `[options] <plugin>.path` and an inline
+`[secret-source.<scheme>]`:
+
+```console
+box: error: a profile file that runs by its path declares no `[secret-source.op]`,
+            because a secret source runs a program on the host, outside the box
+```
+
+**Consequence.** Pi Central renders a profile and hands Box its **path**, so a rendered profile can
+never carry a vault-backed secret. A `keychain://` route only works from a *named* profile in
+`~/.strands/box/profiles/<name>/`, which is what this repository installs and what Pi Central is
+pointed at by name.
+
+---
+
+## `deny_write` takes folders only, and checks them against the disk
+
+Two halves, and each refuted an assumption:
+
+- `deny_write = ["~/.ssh/allowed_signers"]` — refused: *"is not a folder; `deny_write` names a folder,
+  so list the folder that holds it"*. `deny` accepts the same file, so the two lists are **not**
+  interchangeable.
+- `deny_write = ["~/.ssh/maybe-later"]` (absent) — **accepted**, while an existing file is refused. The
+  list is checked against the filesystem, so what a profile may name depends on what is on disk.
+
+**What this repository does.** Every `deny_write` entry is a folder that exists on a machine with pi
+installed (`~/.ssh`, `~/.agent`, `~/.pi/agent`). A file denied for reading but in an absent folder is
+denied for reading only, and that is stated rather than assumed.
+
+---
+
+## A deny in the policy file binds nothing the agent uses
+
+Box confines in two places, and only one of them binds the agent's own tools:
+
+- `[filesystem] deny` in `profile.toml` is enforced through the mount view, so it binds **every** process
+  in the box, the agent's `Read` and `Write` tools included.
+- A rule in `policy.dw` binds the box's **shell** and its Monty interpreter, and nothing else.
+
+A path deny written only in the policy therefore confines a shell nobody uses while the agent's file
+tools stay open: it looks migrated and it is open.
+
+**What this repository does.** `policy.dw` carries two permits — `shell:exec`, and `fs:read`/`fs:write`
+for `/dev/null` — and **no forbids and no path conditions beyond `/dev/null`**.
+`checks/static/profile-shape.mjs` refuses a forbid or a non-`/dev/null` path condition there, and
+refuses a hand-written `net:connect` permit, because a route is the only governed way to reach a host.
+
+---
+
+## `box run` binds its broker socket before the workload, so C1 arrives early inside a sandbox
+
+A process already inside `sandbox-exec` cannot apply another Seatbelt profile, so a box cannot be
+created from one:
+
+```console
+strands-box: error[B0111]: bind the broker socket: Operation not permitted (os error 1)
+```
+
+Box's own message names a socket, not Seatbelt, which is why this reads as a Box defect.
+
+**The order is what makes it useful.** Measured: a run reads its routes' **secrets** before it binds
+the socket. So inside a sandbox, a run that reaches `B0111` has already proved every keychain item
+resolved — and `checks/host/keychain.mjs` treats that as a pass with the caveat stated, rather than as a
+skip. A run that fails *earlier*, with `B0113` or `B0104`, is the real failure: a route whose secret the
+reader could not read.
+
+---
+
+## The box directory must be short, because of the socket path
+
+```console
+strands-box: error[B0122]: unsafe box directory /.../r/b-.../box: its broker
+             socket path exceeds the platform limit
+```
+
+`$TMPDIR` on macOS is `/var/folders/<2>/<30 chars>/T/`, which leaves too little room for Box's own
+`/r/<box-id>/box/bin/bash` suffix.
+
+**What this repository does.** `checks/prepare.mjs` stages into `/tmp`, which is a symlink to
+`/private/tmp` — short on both sides of the link, so no check has to reason about which spelling Box
+picked.
+
+---
+
+## `$VAR`, never a literal, and a credential only on a routed provider
+
+Both halves are about `models.json` and `auth.json`, and both failures are silent.
+
+- A route's `secret.inject` defaults to `phantom`: Box puts a *placeholder* in `secret.env` and — its
+  words — *"adds the credential only to a request that carries the placeholder, and refuses any other
+  request to the destinations."* A literal API key in `models.json` is such a request, refused with
+  `403 blocked by egress control` — which the agent reports as a provider error, because that is how
+  the failure is shaped. pi's `apiKey` accepts a literal, `"$NAME"`, or a `!command`, so `"$NAME"` is
+  the shape that works.
+- A credential entry for a provider with **no route** wins pi's fallback pick: step 3 of model
+  resolution takes the first provider in its built-in `defaultModelPerProvider` map that has
+  credentials, and `openrouter` is in that map. The session then dies at the proxy with a `403 … HTTP
+  Tunneling` that names no host.
+
+**What this repository does.** `projection/models.json` and `projection/auth.json` hold `$VAR`
+everywhere, `checks/static/projection.mjs` refuses anything else, and `every-projection-var-is-routed`
+refuses a credential whose variable no route names.
+
+---
+
+## Four measured ways to get zero models
+
+Every one of them prints the same line — *"No models available. Use /login …"* — and none names the
+file or field at fault. `@box/pi` copies **neither** `models.json` nor `auth.json`, which is why this
+repository projects both.
+
+| what | models |
+| --- | --- |
+| an `auth.json` entry with an **empty** key | **0** — it suppresses `models.json` entirely |
+| an `auth.json` entry holding a `!command` | **0** — the command cannot run in a box |
+| a hand-declared provider with no `api` field | **0** |
+| `models.json` present but naming a different provider | **0** |
+
+---
+
+## A nested `[egress.<name>.secret]` is an override, not an addition
+
+Two route shapes that look alike:
+
+```toml
+[egress.github]              # a destination YOU are adding
+destinations = ["api.github.com"]
+secret.ref = "op://Personal/GitHub/token"
+
+[egress.anthropic.secret]    # a PACK owns this route; you are only saying where the key comes from
+ref = "op://Private/Anthropic/credential"
+env = "ANTHROPIC_API_KEY"
+```
+
+Writing the second as the first **replaces** the pack's destinations rather than adding to them, and the
+session then reaches no host at all.
+
+**What this repository does.** Every route is the bare form, and
+`checks/static/projection.mjs` refuses the nested one — `@box/pi` declares no egress of its own today, so
+a nested table here would be a mistake rather than an override.
+
+---
+
+## A plugin is not a pack
+
+Every program a **pack** names runs *inside* the box. A **plugin** names a program that runs on the
+host. That is why a plugin follows stricter rules, why only a profile may list one, and why `[protect]`
+exists: a secret source protects its own paths by stopping any grant that reaches them.
+
+Note the **double brace** in `[protect] paths`: `${{ home }}` is Box's template. A single brace is shell
+interpolation, substitutes nothing, names a directory that does not exist — and a protected path that
+does not exist denies nothing for that run.

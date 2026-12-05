@@ -1,0 +1,186 @@
+/**
+ * The template's top-level keys must precede its first table.
+ *
+ * TOML is order-sensitive for bare keys in a way that fails quietly: a bare key written after a
+ * `[table]` header becomes an entry OF that table. `plugins = ["keychain"]` after `[profile]`
+ * becomes `[profile] plugins`, and Box then reports it as an unknown key in whichever table it
+ * reads next - a message naming neither `plugins` nor the line that sank it.
+ *
+ * Measured on box 0.3.3. The cost was a run that loaded, resolved, and then could not find the
+ * secret source its routes named.
+ *
+ * Falsification: move `plugins` below `[profile]` and watch this fail.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Keys TOML treats as bare. Everything else in a profile is inside a table. */
+const TOP_LEVEL_KEYS = ["plugins", "packs", "policies", "agent-args", "file-attributes"];
+
+export const checks = [
+  {
+    id: "top-level-keys-precede-tables",
+    title: "Every bare key sits above the first [table], so none sinks into it",
+    why:
+      "A bare key after a table header becomes an entry of that table. Box refuses the profile " +
+      "with a message naming a key in the wrong table, never the line that put it there.",
+    kind: "static",
+    run({ root }) {
+      const lines = readFileSync(join(root, "profile", "profile.toml"), "utf8").split("\n");
+      const firstTable = lines.findIndex((line) => /^\s*\[/.test(line));
+      if (firstTable === -1) throw new Error("the template has no [table] at all, which cannot be right");
+      const offenders = [];
+      lines.forEach((line, index) => {
+        if (index > firstTable) {
+          for (const key of TOP_LEVEL_KEYS) {
+            if (new RegExp("^\\s*" + key + "\\s*=").test(line)) {
+              offenders.push("line " + (index + 1) + ": " + key + " sits after the first [table] on line " + (firstTable + 1));
+            }
+          }
+        }
+      });
+      if (offenders.length > 0) {
+        throw new Error(offenders.join("\n") + "\nMove each key above the first table header.");
+      }
+      return TOP_LEVEL_KEYS.length + " top-level keys checked";
+    },
+  },
+  {
+    id: "no-absolute-host-paths",
+    title: "The template names no /Users/... path, so it renders the same on every machine",
+    why:
+      "A profile carrying one machine's home prefix ships that machine's layout to everyone who " +
+      "copies it, and rots silently when the prefix changes. Box's ${{ home }} placeholder exists " +
+      "so the file does not have to.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "profile.toml"), "utf8");
+      // The two exceptions are real and each is stated in the file: /dev/null is a device every
+      // POSIX machine has, and /Library/Keychains is the System keychain, which is not under a home.
+      const allowed = new Set(["/dev/null", "/Library/Keychains"]);
+      const offenders = [];
+      for (const raw of text.split("\n")) {
+        const line = raw.replace(/#.*$/, "");
+        for (const match of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+          const value = match[1];
+          if (!/^\/(Users|home|opt|usr\/local|private)\b/.test(value)) continue;
+          if (allowed.has(value)) continue;
+          offenders.push(value);
+        }
+      }
+      if (offenders.length > 0) {
+        throw new Error(
+          "the template names " + offenders.join(", ") + ". Use ${{ home }}/... for anything under a home " +
+            "directory, and put a package-manager path in an installation overlay rather than here.",
+        );
+      }
+      return "no package-manager or home prefix in the template";
+    },
+  },
+  {
+    id: "policy-carries-no-path-denies",
+    title: "policy.dw denies no path, because only [filesystem] binds the agent's own tools",
+    why:
+      "Box confines in two places, and a rule in the Dogwood policy binds only the box's shell and " +
+      "its interpreter. A path deny written there confines a shell nobody uses while the agent's " +
+      "Read tool stays open - the profile looks migrated and is not.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");
+      const offenders = [];
+      let lineNumber = 0;
+      for (const raw of text.split("\n")) {
+        lineNumber += 1;
+        const line = raw.replace(/\/\/.*$/, "");
+        if (/\bforbid\b/.test(line)) {
+          offenders.push("line " + lineNumber + " is a forbid: " + raw.trim());
+        }
+        // A path-shaped condition is the tell. fs:read / fs:write permits are legitimate for
+        // /dev/null only, and that one names the path in context.input.path.
+        const path = /context\.input\.path\s*==\s*"([^"]+)"/.exec(line);
+        if (path !== null && path[1] !== "/dev/null") {
+          offenders.push("line " + lineNumber + " conditions on the path " + path[1]);
+        }
+      }
+      if (offenders.length > 0) {
+        throw new Error(
+          offenders.join("\n") +
+            "\nMove the deny into [filesystem] in profile.toml, which is enforced through the mount view " +
+            "and therefore binds the agent's own file tools.",
+        );
+      }
+      return "policy.dw carries permits for the shell and /dev/null only";
+    },
+  },
+  {
+    id: "policy-grants-no-network",
+    title: "policy.dw hands out no network permit; every destination comes from a route",
+    why:
+      "A hand-written net:connect permit is a second way to reach a host that no route governs, so it " +
+      "would not appear in the list of routes anyone reviews. Box generates the permits for each " +
+      "route itself.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");
+      const offenders = [];
+      let lineNumber = 0;
+      for (const raw of text.split("\n")) {
+        lineNumber += 1;
+        const line = raw.replace(/\/\/.*$/, "");
+        if (/"net:connect"|"http:request"|"net:listen"/.test(line) && /\bpermit\b/.test(line)) {
+          offenders.push("line " + lineNumber + ": " + raw.trim());
+        }
+      }
+      if (offenders.length > 0) {
+        throw new Error(
+          offenders.join("\n") + "\nAdd an [egress.<name>] route to profile.toml instead, so the destination " +
+            "appears beside its credential and in the route list a reviewer reads.",
+        );
+      }
+      return "no net:connect or http:request permit";
+    },
+  },
+  {
+    id: "deny-write-names-nothing-the-deny-list-calls-a-file",
+    title: "No deny_write entry is one of the FILE paths the deny list names",
+    why:
+      "deny and deny_write take different kinds of path: deny accepts a file, deny_write accepts only a " +
+      "folder. A file pasted into both is refused by Box at resolve time ('is not a folder'), and the " +
+      "temptation is real because the two lists look interchangeable. A FOLDER legitimately appears in " +
+      "both, which is why this check looks at the file-shaped entries only.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "profile.toml"), "utf8");
+      const section = (key) => {
+        const match = new RegExp("^" + key + "\\s*=\\s*\\[([\\s\\S]*?)\\]", "m").exec(text);
+        return match === null ? [] : [...match[1].matchAll(/"([^"]+)"/g)].map((found) => found[1]);
+      };
+      const deny = section("deny");
+      const denyWrite = section("deny_write");
+      if (denyWrite.length === 0) return "deny_write is empty, so no write deny is claimed at all";
+
+      /*
+       * Which deny entries are FILES is not typed anywhere, so it is read from the profile's own
+       * spelling: every entry named in the deny list with a dot in its last segment, and not one of
+       * the folder exceptions. The exceptions are listed rather than pattern-matched, because a guess
+       * here would either miss a real file or refuse a legitimate folder.
+       */
+      const FOLDER_EXCEPTIONS = new Set(["${{ home }}/.ssh", "${{ home }}/.agent", "${{ home }}/.pi/agent"]);
+      const files = new Set(
+        deny.filter((entry) => {
+          if (FOLDER_EXCEPTIONS.has(entry)) return false;
+          const last = entry.slice(entry.lastIndexOf("/") + 1);
+          return last.includes(".");
+        }),
+      );
+      const offenders = denyWrite.filter((entry) => files.has(entry));
+      if (offenders.length > 0) {
+        throw new Error(
+          offenders.join(", ") + " is a FILE in the deny list and a deny_write entry. Box refuses a " +
+            "deny_write that names a file. Name the folder that holds it, or drop it from deny_write.",
+        );
+      }
+      return denyWrite.length + " write-denied folders, none of them a deny-listed file";
+    },
+  },
+];

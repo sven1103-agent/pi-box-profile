@@ -1,0 +1,78 @@
+# A Strands Box secret source that reads one macOS keychain item.
+#
+# Box runs the reader on your machine, OUTSIDE the box, with your own session, once per
+# `secret.ref` in a profile. The agent never sees this program and never holds the value: it
+# gets a placeholder, and Box puts the real secret on each request the profile allows.
+#
+#   keychain://<service>            security find-generic-password -ws <service>
+#   keychain://<service>/<account>  ... -s <service> -a <account> -w
+#
+# The account form NARROWS the match; it is not a stricter spelling of the same lookup. Two
+# items with one service and two accounts are two different secrets.
+#
+# --- INSTALL ---------------------------------------------------------------------------
+#
+#   bin/install.sh            copies this folder to ~/.strands/box/plugins/keychain/
+#   chmod +x ~/.strands/box/plugins/keychain/keychain-secret
+#
+# The reader is found through `search` below, never through an absolute path in the profile.
+# That is deliberate: `[options] "keychain.reader"` is a LITERAL value and is refused when it
+# holds a placeholder, so a home-relative reader can only be named here.
+#
+# --- WHY THE READER SITS ON PATH AND NOT IN ~/.local/bin ALONE -------------------------
+#
+# Box refuses a host program that lives where a box can write. Measured, on box 0.3.3:
+#
+#   ... lies in the box home, which a box can write; box runs no program from there
+#   ... lies in the workspace, which a box can write; box runs no program from there
+#
+# ~/.local/bin is neither, so it is a legal place AND it is already on PATH on macOS. The
+# `search` entry below adds it for the case where PATH does not carry it - which happens with
+# a minimal PATH, and which `box run` from a launcher does.
+
+[plugin]
+name    = "keychain"
+version = 1
+kind    = "secret-source"
+scheme  = "keychain"
+
+[inputs.keychain.reader]
+description = "The reader that prints one keychain item to stdout."
+type        = "program"
+program     = "keychain-secret"
+# A PROGRAM input rather than a bare command, so Box resolves it at start-up and REFUSES the
+# profile when it is missing. That is a start-time error naming the path, instead of a
+# run-time error that reads as a wrong password.
+#
+# `${{ home }}/.local/bin` is home-relative and therefore portable. An absolute /Users/...
+# entry here would make this file one machine's furniture.
+search      = [{ env = "PATH" }, "${{ home }}/.local/bin"]
+
+[run]
+# {ref} is the part after `keychain://`. The reader splits service/account itself, so this
+# argv shape stays fixed and there is one place that knows the syntax.
+command = ["${{ inputs.keychain.reader }}", "{ref}"]
+
+[env]
+# The reader names a keychain FILE by default, so it never consults the user-wide search
+# list. This passes the override through for anyone who keeps keys elsewhere.
+#
+# Unset, `security` walks the search list, which starts with login.keychain-db: macOS then
+# puts a password dialog in front of a lookup that only wanted an item from the agent
+# keychain, and a sandboxed reader without a plist grant never sees it at all.
+PI_CENTRAL_KEYCHAIN = { from = "env:PI_CENTRAL_KEYCHAIN" }
+
+[protect]
+# The keychain FILES, and this is the part that matters. A secret source protects its own
+# paths by stopping any grant that reaches them, so listing them here means no pack, agent,
+# tool or MCP server in the box can be granted the file the reader reads.
+#
+# Note the DOUBLE brace: `${{ home }}` is Box's template. A single brace is shell
+# interpolation, substitutes nothing, names a directory that does not exist, and a protected
+# path that does not exist denies nothing for that run.
+#
+# `~/.local/bin` holds the reader and is NOT listed: Box already refuses a grant on a host
+# program, and protecting a folder that must stay executable for the host reads as a
+# contradiction in review.
+env   = []
+paths = ["${{ home }}/.agent", "${{ home }}/Library/Keychains"]
