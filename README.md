@@ -2,6 +2,17 @@
 
 A working [Strands Box](https://github.com/strands-agents/box) profile for the [pi coding agent](https://pi.dev).
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/sven1103-agent/pi-box-profile/main/bin/bootstrap.sh | sh
+```
+
+That is the whole install. It needs no checkout, writes four paths under your home, and then asks Box to
+resolve the profile — if Box refuses, it says which key to fix.
+
+Three things it expects: **macOS**, **Box**, and **pi from npm**. The provider keys it reads have to be in
+your keychain already, one item per service — see [create the keychain
+items](#create-the-keychain-items) if they are not. What the profile does is [below](#what-it-does).
+
 [Strands Box](https://strandsagents.com/box) runs an AI agent in a sandbox that restricts what it can execute, read, write and reach on the network. A **profile** is how you tell it what this particular agent may do, and a Box profile is a self-contained document: the deny lists, the routes, the agent command and its storage. This repository is one such document, written for pi, with the suite that proves it still holds.
 
 If you want to see whether a real Box profile is something you could run: the document is
@@ -172,7 +183,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-63 checks: 29 static, 7 render, 8 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
+64 checks: 30 static, 7 render, 8 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 

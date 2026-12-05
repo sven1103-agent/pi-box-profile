@@ -17,13 +17,42 @@ import { join } from "node:path";
 import { KINDS } from "../run.mjs";
 
 /** Run the runner as a program, because the flags are what is under test. */
+/**
+ * Run the suite as a subprocess and return its stdout.
+ *
+ * A non-zero exit throws, and the default `Command failed: node .../run.mjs --json ...` body hides the
+ * reason: the child's own report is on ITS stdout, which execFileSync drops when it throws. So a check
+ * elsewhere in the suite that fails for its own reason surfaced here as a truncated command line, and
+ * this check - which is about whether every check declares a property - read as a harness fault. Carry
+ * the child's stdout in the message instead, and let JSON callers parse a report regardless of exit code,
+ * because a report of failures is still a well-formed report.
+ */
 function run(root, args) {
-  return execFileSync(process.execPath, [join(root, "checks", "run.mjs"), ...args], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 60_000,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  try {
+    return execFileSync(process.execPath, [join(root, "checks", "run.mjs"), ...args], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 60_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    const stdout = String(error.stdout ?? "");
+    if (args.includes("--json") && stdout.trim().startsWith("{")) return stdout;
+    const child = stdout.trim().split("\n").filter((line) => /FAIL|passed,/.test(line)).join("\n");
+    const failure = new Error(
+      "`run.mjs " + args.join(" ") + "` exited " + (error.status ?? "non-zero") + " while this check was " +
+        "reading its output" + (child === "" ? "" : ":\n" + child) +
+        "\nThat is a failure elsewhere in the suite, not necessarily of this check.",
+    );
+    /*
+     * The child's stderr is still attached, because a check about a REFUSAL asserts on the message the
+     * runner wrote there. Dropping it turned `an-unknown-kind-is-refused` into "failed, but not with a
+     * message naming it" - the harness hiding the very text under test.
+     */
+    failure.stderr = String(error.stderr ?? "");
+    failure.stdout = stdout;
+    throw failure;
+  }
 }
 
 /** The kind of each check a `--list` printed. */

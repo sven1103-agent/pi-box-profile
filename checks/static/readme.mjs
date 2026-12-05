@@ -453,4 +453,40 @@ export const checks = [
       return total + " checks across " + kinds.length + " kinds, as stated";
     },
   },
+  {
+    id: "readme-install-command-is-the-first-thing",
+    title: "The install command appears in the first screen, before any prose section begins",
+    why:
+      "A reader arrives to install this, not to read about it. The command sat under a heading below two " +
+      "screenfuls of prose, which is the shape a README takes when it was written as an explanation and " +
+      "then had an install section bolted on. Documentation sites that convert lead with the one command; " +
+      "this check is what keeps this file doing the same, because a later paragraph added near the top is " +
+      "exactly how the command sinks again.",
+    kind: "static",
+    run({ root }) {
+      const text = readme(root);
+      const lines = text.split("\n");
+      const command = lines.findIndex((line) => /^\s*curl -fsSL https:\/\//.test(line));
+      if (command === -1) throw new Error("the README has no `curl -fsSL https://...` line to lead with");
+
+      // Before the first `## ` heading: the title and a sentence or two, and then the command.
+      const firstSection = lines.findIndex((line, index) => index > 0 && /^## /.test(line));
+      if (firstSection !== -1 && command > firstSection) {
+        throw new Error(
+          "the install command is on line " + (command + 1) + ", after the first section heading on line " +
+            (firstSection + 1) + ". A reader has to scroll past prose to find the one thing they came for.",
+        );
+      }
+      // And it must be inside a fenced block, so it is copyable rather than inline prose.
+      const fenced = lines.slice(Math.max(0, command - 1), command).some((line) => line.trim().startsWith("```"));
+      if (!fenced) {
+        throw new Error("the install command on line " + (command + 1) + " is not the first line of a code block");
+      }
+      // A verbatim copy has to be runnable: the command is the whole line.
+      if (!/^\s*curl -fsSL https:\/\/[^\s|]+ \| sh\s*$/.test(lines[command])) {
+        throw new Error("the leading command is not a complete `curl ... | sh` line: " + lines[command].trim());
+      }
+      return "line " + (command + 1) + ", before any section heading";
+    },
+  },
 ];
