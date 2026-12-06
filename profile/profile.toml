@@ -23,6 +23,26 @@ packs    = ["@box/pi", "@box/git"]
 policies = ["policy.dw"]
 @@MODEL_LINE@@
 
+# --- MCP SERVERS FROM THE HOST'S OWN CONFIG -------------------------------------------
+#
+# `@box/pi` declares the servers in ~/.pi/agent/mcp.json only when this input is true, and the
+# input defaults to FALSE - so a box with no line here silently starts pi with no MCP servers,
+# while the host has them. Measured: with the input unset, `box profile show` reports
+# `pi.import-mcp "false" (default)` and lists no server; with it true it reports
+# `mcp playwright declared from ~/.pi/agent/mcp.json` and writes the whole [mcp.playwright]
+# table itself - command, env, cache directory, filesystem grants and deny list included.
+#
+# That is why nothing else about a server is written here. Box generates it, and a hand-written
+# copy would be a second source of truth that drifts from the host's mcp.json.
+#
+# The pack's warning is real and applies: a declared local server runs in the box with the keys
+# in its configuration, and the agent can read any environment key kept in that copy. It covers
+# servers added later without touching this file.
+#
+# A server that listens on a port needs the loopback permit in policy.dw; see the note there.
+[options]
+pi.import-mcp = true
+
 [profile]
 name = "@@NAME@@"
 

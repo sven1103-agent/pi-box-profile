@@ -183,7 +183,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-68 checks: 33 static, 8 render, 8 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
+69 checks: 34 static, 8 render, 8 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -214,28 +214,53 @@ that mistake.
 When you change a file, add or update a check that can fail, then re-run the suite. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## A local MCP server that listens on a port
+## MCP servers
 
-Some MCP servers bind a port on this machine — Playwright MCP with `--port`, an SSE bridge. The box
-refuses the connection unless `policy.dw` permits it, and a route cannot: a route names a remote host.
+Box declares the servers in **your own** `~/.pi/agent/mcp.json` — the profile does not list them, and it
+does not need to when you add one. What the profile does is turn the import on:
+
+```toml
+[options]
+pi.import-mcp = true
+```
+
+That key is not decoration. The pack's input **defaults to false**, so a profile without it starts pi with
+no MCP servers at all, and nothing reports a problem: `box profile show` prints `pi.import-mcp "false"
+(default)` and simply lists no server, which reads the same as a machine that has none.
+
+With it on, `box profile show <name>` prints each server and where it came from:
+
+```
+pi.import-mcp        "true"  (your profile)
+mcp      playwright declared from ~/.pi/agent/mcp.json
+```
+
+Box writes the whole `[mcp.playwright]` table itself — command, environment, npm cache inside the box's
+storage, filesystem grants and the `deny` list. That is why this profile writes nothing else about a
+server: a hand-written copy would be a second source of truth drifting from your `mcp.json`.
+
+### A server that listens on a port
+
+Playwright MCP with `--port`, or any SSE bridge, binds a port on this machine and the agent connects back.
+The box refuses that connection unless `policy.dw` permits it, and a route cannot — a route names a remote
+host.
 
 The profile permits **`localhost`, `127.0.0.1` and `::1` on ports 3100–3199**, and nothing else on
-loopback. Point the server at that band:
+loopback:
 
 ```json
 { "mcpServers": { "playwright": { "command": "npx",
   "args": ["-y", "@playwright/mcp@latest", "--isolated", "--port", "3100"] } } }
 ```
 
-Three things that are measured rather than assumed:
+Three measured points:
 
-- **Playwright binds `::1`, not `127.0.0.1`.** On the same run, `curl 127.0.0.1:<port>` returns
-  nothing and `curl [::1]:<port>` returns 200. A permit naming only `127.0.0.1` looks correct and
-  never matches, which is why all three spellings are in the rule.
-- **A port outside the band is denied**, so choose from 3100–3199 or widen the range deliberately.
-- **Box forbids loopback by default at every level**, including its own maximally-permissive `open`
-  policy (`open_loopback`). This permit is an explicit, narrow exception; `policy-grants-no-network`
-  fails if it ever covers a non-loopback host or drops either bound.
+- **Playwright binds `::1`, not `127.0.0.1`.** On one run, `curl 127.0.0.1:<port>` returned nothing and
+  `curl [::1]:<port>` returned 200. A permit naming only `127.0.0.1` reads as correct and never matches.
+- **A port outside 3100–3199 is denied**, so pick from that band or widen the range deliberately.
+- **Box forbids loopback at every level**, including its own maximally-permissive `open` policy. This is
+  an explicit narrow exception, and `policy-grants-no-network` fails if it ever covers a non-loopback host
+  or loses either bound.
 
 To change the band, edit the one rule in [`profile/policy.dw`](profile/policy.dw) and re-run
 `bin/install.sh`.

@@ -223,4 +223,45 @@ export const checks = [
       return denyWrite.length + " write-denied folders, none of them a deny-listed file";
     },
   },
+  {
+    id: "mcp-import-is-on",
+    title: "The profile turns on the host MCP import, so servers in ~/.pi/agent/mcp.json reach the box",
+    why:
+      "@box/pi declares the host's MCP servers only when `pi.import-mcp` is true, and the input DEFAULTS " +
+      "TO FALSE. A profile that says nothing therefore starts pi in the box with no MCP servers at all, " +
+      "while the host has several - and nothing fails: `box profile show` prints `(default)` and lists no " +
+      "server, which reads the same as a machine that has none. Measured both ways on one profile.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "profile.toml"), "utf8");
+      /*
+       * The body runs to the next table header, or to the end of the file. The end alternative is a real
+       * alternative, not `(?!\s*$)`: that lookahead is true at almost every position, so it ended the match
+       * immediately, the body came back empty, and the check reported the setting as absent while it sat
+       * on the next line. Measured on this profile.
+       */
+      const options = /^\[options\][ \t]*\r?\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(text);
+      if (options === null) {
+        throw new Error(
+          "the profile has no [options] table, so `pi.import-mcp` keeps its default of false and every MCP " +
+            "server in ~/.pi/agent/mcp.json is silently left out of the box.",
+        );
+      }
+      if (!/^\s*pi\.import-mcp\s*=\s*true\s*$/m.test(options[1])) {
+        const line = /^\s*pi\.import-mcp\s*=\s*(.+)$/m.exec(options[1]);
+        throw new Error(
+          "[options] does not set `pi.import-mcp = true`" + (line === null ? "" : "; it says " + line[1].trim()) +
+            ". The default is false, so the box starts with no MCP servers and reports nothing wrong.",
+        );
+      }
+      /*
+       * [options] entries are LITERAL values. A placeholder here fails at resolve time with "a value is
+       * literal", which is the trap the keychain reader note in profile.toml records for the same table.
+       */
+      if (/\$\{\{/.test(options[1])) {
+        throw new Error("[options] holds a ${{ ... }} placeholder, which Box refuses as not literal");
+      }
+      return "pi.import-mcp = true, literal";
+    },
+  },
 ];
