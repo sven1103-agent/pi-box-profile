@@ -484,3 +484,98 @@ Two details are load-bearing and both are easy to lose:
 `render-grants-the-browser-to-the-mcp-server-that-starts-it` reads the rendered text and refuses a bare
 path or an `exec` list; `merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` asks Box
 for the resolved table, because the text check cannot see the merge.
+
+---
+
+## 22. A secret source's `[protect]` path covers a whole folder, and git's identity lives in one
+
+`[protect] paths` is how a secret source keeps its own sign-in away from every workload. Box refuses
+*each grant* that reaches a protected path — and it also refuses to **copy** from one:
+
+```console
+$ box profile show <name>     # plugin protects ${{ home }}/.agent, profile copies ~/.agent/gitconfig
+box: error: ... `storage.files[11] source`: ~/.agent/gitconfig lies in ~/.agent, a path
+            that the plugin keychain lists in `[protect] paths`, which the box keeps from
+            every workload; box copies no file from there
+```
+
+Three symptoms, one cause. With the folder protected, a boxed session could not:
+
+- **author a commit as anyone** — `GIT_CONFIG_GLOBAL` pointed at `~/.pi/agent/gitconfig`, which does
+  not exist on this machine and which nothing created. A missing global config is not an error to
+  git, so the git pack's `Box Workload <workload@example.invalid>` was used silently.
+- **read its SSH key**, which is `~/.agent/ssh/...` — and which git also needs for `gpg.format = ssh`
+  commit signing, since `user.signingkey` names that file.
+- **read `GH_CONFIG_DIR`**, which was `~/.agent/gh`.
+
+**What this repository does.** The plugin protects its **database file**, not the folder:
+
+```toml
+paths = ["${{ home }}/.agent/agent.keychain-db", "${{ home }}/Library/Keychains"]
+```
+
+That is sufficient rather than a weakening. The reader names the keychain file explicitly
+(`PI_CENTRAL_KEYCHAIN`, defaulting to `~/.agent/agent.keychain-db`), so it never consults a search
+list and needs no folder deny. Measured: with the narrowed list, both the `litellm` and
+`gh:github.com` items still resolve by file. The folder stays closed to every workload through the
+profile's own `[filesystem] deny`, which is the list that binds the agent's Read tool as well.
+
+Falsified by restoring the folder: Box refuses the profile outright with the message above, and
+`merged-git-identity-is-copied-and-git-points-at-it` fails.
+
+## 23. SSH does not travel into a box, and the reason is the pack, not a missing grant
+
+The tempting claim is "a box has no ssh". It is wrong, and it is the kind of quotation from a pack's
+comment that this repository's documentation rules warn about. Measured: `[tool.ssh]` with
+`command = ["/usr/bin/ssh"]` is accepted, and the ssh tool appears in the merged `box_toml` — a
+declared tool gets its own leaf sandbox *with* an `exec` grant.
+
+What actually happens is that the git pack rewrites the URL, and says so in its own `pack.toml`:
+
+```toml
+GIT_CONFIG_KEY_0   = "url.https://github.com/.insteadOf"
+GIT_CONFIG_VALUE_0 = "git@github.com:"
+```
+
+So `git@github.com:` becomes an HTTPS remote before ssh is ever considered. A profile can force SSH
+back, but that is a deliberate act with consequences: `~/.ssh` is a denied credential store, and Box
+refuses a grant that encloses one.
+
+**What this repository does.** It works *with* the rewrite instead of against it, because the host
+already reaches GitHub this way today. So git inside the box pushes over HTTPS using the token the
+host's `gh auth login` already stored:
+
+```toml
+[egress.github]
+destinations     = ["github.com"]
+secret.ref       = "keychain://gh:github.com"
+secret.env       = "GIT_GITHUB"
+secret.placement = "basic_auth"   # git sends a token as a password pair
+secret.inject    = "always"       # and only after the server asks, so phantom would never fire
+```
+
+Two shapes for one credential: git wants `basic_auth` + `always`, the GitHub API wants a `token `
+prefix. `gh:github.com` feeds both, because `gh auth login` is what rotates it.
+
+`codeload` deliberately stays on its own anonymous route. `inject = "always"` attaches the credential
+to **every** request to its destinations, so folding archive downloads in would send a token to a host
+that asked for nothing. The cost is that `gh release download` is unauthenticated; the token never
+leaves the two hosts that need it.
+
+## 24. `node_modules/.bin` on PATH silently drops the MCP server
+
+Box refuses to declare an MCP server whose inherited `PATH` holds a folder inside the workspace, and
+it **skips** the server rather than stopping:
+
+```console
+mcp.skipped: ... your PATH directory <repo>/node_modules/.bin lies in the workspace, <repo>;
+             a server inherits your PATH
+```
+
+Under an npm script, npm prepends exactly that. So `npm run check:host` resolved a staged profile with
+**no** MCP server, while the identical command under plain `node` found it — the two entry points
+disagreed, and the npm one is the one the README documents.
+
+**What this repository does.** `withoutDependencyBins` strips every `*/node_modules/.bin` entry from
+the PATH the checks hand to Box. By name rather than by path: any dependency bin folder inside a
+workspace is refused for the same reason, and the checks have no business depending on one.

@@ -76,4 +76,26 @@ PI_BOX_KEYCHAIN = { from = "env:PI_BOX_KEYCHAIN" }
 # program, and protecting a folder that must stay executable for the host reads as a
 # contradiction in review.
 env   = []
-paths = ["${{ home }}/.agent", "${{ home }}/Library/Keychains"]
+# THE FILE, NOT THE FOLDER, and that distinction is load-bearing.
+#
+# `${{ home }}/.agent` was the first version, and it was wrong for a reason that has nothing to do
+# with the keychain: a `[protect]` path keeps EVERY workload off it, so it also covered the agent's
+# own git identity (`gitconfig`) and its SSH key material (`ssh/`). Measured, with the folder
+# protected, a `[[storage.files]]` row sourcing `~/.agent/gitconfig` stops the run outright:
+#
+#   `storage.files[11] source`: ~/.agent/gitconfig lies in ~/.agent, a path that the plugin
+#   keychain lists in `[protect] paths`, which the box keeps from every workload;
+#   box copies no file from there
+#
+# So the folder deny made git identity, commit signing and `gh` unusable in a box - three
+# symptoms with one cause - while protecting nothing the file name does not already protect.
+#
+# What the keychain actually needs kept away is the DATABASE, and the reader already names that
+# file explicitly (`PI_CENTRAL_KEYCHAIN`, defaulting to `~/.agent/agent.keychain-db`), so it never
+# consults a search list and needs no folder deny. Measured: with this narrowed list both the
+# `litellm` and `gh:github.com` items still resolve by file.
+#
+# The folder is still denied to every workload - by the profile's own `[filesystem] deny`, which is
+# the list that binds the agent's Read tool as well. This narrows the SECRET SOURCE's protection to
+# the secret it reads, and leaves the boundary around the rest where it was.
+paths = ["${{ home }}/.agent/agent.keychain-db", "${{ home }}/Library/Keychains"]

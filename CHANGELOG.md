@@ -17,6 +17,14 @@ One line per change, and the issue number when one exists.
 - A loopback permit for ports 3100-3199, so a local MCP server can be reached from the box.
 - A read grant for the browser bundle on the MCP server's own table, without which every `browser_*` tool
   fails on a blocked framework library.
+- The host's agent gitconfig is copied into the box, so a boxed commit is authored by the operator
+  instead of the pack's `Box Workload` fallback.
+- `git push` and `gh` authenticate over HTTPS through two routes reading the host's `gh:github.com`
+  keychain item, so no token is exported or written down.
+- The keychain plugin protects its database file rather than the `~/.agent` folder, which had made git
+  identity, the SSH key and `gh` unusable in a box.
+- The check suite strips `node_modules/.bin` from the PATH it hands Box, so `npm run check:host` and a
+  plain `node` run agree.
 - Thinking levels above `off`, and the real context windows, by stating them per model in the projection.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.

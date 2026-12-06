@@ -114,8 +114,21 @@ deny_write = [
 # auth.json, and Box refuses it anyway: a storage source may not lie in a write grant.
 
 # git reads the agent's own config, never the host's.
+#
+# The target is a STORAGE copy rather than a host path, because the host path did not exist and
+# nothing created it: this template pointed `GIT_CONFIG_GLOBAL` at `~/.pi/agent/gitconfig`, which
+# is absent on this machine, so every commit in a box was authored `Box Workload
+# <workload@example.invalid>` - the pack's fallback - and nothing reported a problem. A missing
+# global config is not an error to git, which is what made it silent.
+#
+# `[[storage.files]]` below copies the host's agent gitconfig in, so the identity and the signing
+# settings are the ones the host already uses. `optional = true` keeps a machine without that file
+# starting: git then takes the pack's identity, which is the old behaviour rather than a failure.
+#
+# Commit SIGNING still needs the key itself, which no copy can provide - see the note beside the
+# signing rows in projection/ and docs/TRAPS.md.
 [tool.git.env]
-GIT_CONFIG_GLOBAL = "${{ home }}/.pi/agent/gitconfig"
+GIT_CONFIG_GLOBAL = "${{ storage.pi }}/gitconfig"
 GIT_CONFIG_SYSTEM = "/dev/null"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
@@ -213,6 +226,20 @@ keep = [
 [[storage.files]]
 source = "${{ home }}/.pi/agent/mcp.json"
 target = "pi/mcp.json"
+optional = true
+sync = true
+
+# The agent's git identity, copied from the host's agent root so a boxed commit is authored by the
+# same person as a host one. This lived nowhere before: `GIT_CONFIG_GLOBAL` pointed at a file under
+# `~/.pi/agent` that does not exist, and a missing global config is not an error to git - so the
+# pack's `Box Workload <workload@example.invalid>` was used and nothing said so.
+#
+# A source may not lie in the box home or the workspace, and `~/.agent` is neither. It was refused
+# anyway while the keychain plugin protected that whole folder; the plugin now protects its
+# database file instead, which is the only thing it needs.
+[[storage.files]]
+source = "${{ home }}/.agent/gitconfig"
+target = "pi/gitconfig"
 optional = true
 sync = true
 

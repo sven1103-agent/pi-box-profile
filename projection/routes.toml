@@ -46,15 +46,56 @@ destinations = ["opencode.ai"]
 secret.ref   = "keychain://opencode-go-private"
 secret.env   = "OPENCODE_GO_PRIVATE_API_KEY"
 
-# A package registry and GitHub, with NO credential: the keychain holds no item for either,
-# and Box reports an ungoverned route at start-up - `! route github: ... (no credential, open
-# to every program in the box)`. That is the honest state for a host reached anonymously.
+# A package registry, with NO credential. Box reports an ungoverned route at start-up -
+# `! route npm: ... (no credential, open to every program in the box)` - and that is the honest
+# state for a host a box reaches anonymously.
 #
-# The alternative was a route holding a `secret.ref` for an item that does not exist, which
-# makes `box run` stop with `B0113 ... the secret source did not return` before the agent
-# starts. A route with no secret starts; it just reaches the host without one.
+# A route with a `secret.ref` for an item that does not exist is different: `box run` stops with
+# `B0113 ... the secret source did not return` before the agent starts. So a route carries a
+# credential only when the keychain item behind it exists - see the two GitHub routes below.
 [egress.npm]
 destinations = ["registry.npmjs.org"]
 
+# --- GITHUB, OVER HTTPS, WITH THE TOKEN THE HOST ALREADY HOLDS -----------------------
+#
+# SSH does not travel into a box, and the reason is not a missing grant: the git pack rewrites
+# `git@github.com:` and `ssh://git@github.com/` to HTTPS itself, and `~/.ssh` is denied. So git
+# inside the box pushes over HTTPS, and these two routes are how it authenticates.
+#
+# THE CREDENTIAL IS THE HOST'S OWN `gh` ITEM, not a new secret to create. `gh auth login` already
+# stored a token in the agent keychain as `gh:github.com` (measured: 75 bytes), and the secret
+# source reads it on the host like every provider key. Nothing is exported, and no token is
+# written into this file or the projection.
+#
+# Two routes, because git and the GitHub API want the token in different shapes:
+#
+#   git sends a token as the PASSWORD of a user:password pair, and only after the server asks for
+#   one. `basic_auth` + `inject = "always"` is what makes that work with no credential configured
+#   inside the box - Box's own `Push to GitHub with git` recipe. The user name is git's, not yours.
+#
+#   the API wants `Authorization: token <token>`, which is the `prefix` on a header route - Box's
+#   own `gh` pack README.
+#
+# `codeload` stays anonymous rather than sharing the github route: `secret.inject = "always"`
+# attaches the credential to EVERY request to its destinations, so adding archive downloads to it
+# would send the token to a host that asked for nothing. The cost is that `gh release download`
+# over `codeload` is unauthenticated and fails on a private repository; the token never leaves the
+# two hosts that need it.
+#
+# Both routes read one item, and that is deliberate rather than DRY: `gh auth login` is what keeps
+# the item fresh, so a token rotated there is used by git and the API together.
 [egress.github]
-destinations = ["github.com", "api.github.com", "codeload.github.com"]
+destinations     = ["github.com"]
+secret.ref       = "keychain://gh:github.com"
+secret.env       = "GIT_GITHUB"
+secret.placement = "basic_auth"
+secret.inject    = "always"
+
+[egress.github-api]
+destinations  = ["api.github.com"]
+secret.ref    = "keychain://gh:github.com"
+secret.env    = "GH_TOKEN"
+secret.prefix = "token "
+
+[egress.codeload]
+destinations = ["codeload.github.com"]

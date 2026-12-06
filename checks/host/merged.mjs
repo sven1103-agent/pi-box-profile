@@ -67,10 +67,25 @@ export function box(context, args, { allowFailure = false } = {}) {
         // reads is the staged one, which BOX_HOME decides - so this is the one variable that must stay
         // the operator's.
         HOME: process.env.HOME,
-        // The plugin's `search` list names PATH and ${{ home }}/.local/bin, and the staged reader lives
-        // in neither. Prepending its folder is what makes the staged copy self-sufficient rather than
-        // dependent on which shell started the run.
-        PATH: paths.readerDir + ":" + (process.env.PATH ?? "/usr/bin:/bin"),
+        /*
+         * The plugin's `search` list names PATH and ${{ home }}/.local/bin, and the staged reader lives
+         * in neither. Prepending its folder is what makes the staged copy self-sufficient rather than
+         * dependent on which shell started the run.
+         *
+         * `node_modules/.bin` IS STRIPPED, and that is a fix rather than tidying. When this suite runs
+         * under an npm script, npm prepends `<repo>/node_modules/.bin` to PATH - and Box refuses to
+         * declare an MCP server whose inherited PATH holds a folder inside the workspace, because the
+         * agent can write there and a server would then run a program the agent replaced:
+         *
+         *   mcp.skipped: ... your PATH directory <repo>/node_modules/.bin lies in the workspace,
+         *   <repo>; a server inherits your PATH
+         *
+         * The server is dropped, not refused, so `npm run check:host` reported "the resolved profile
+         * declares no MCP server" while the identical command run under plain `node` passed - the two
+         * entry points disagreed, and the npm one is what the README documents. Measured, on the same
+         * staged profile, changing nothing but the entry point.
+         */
+        PATH: withoutDependencyBins(paths.readerDir + ":" + (process.env.PATH ?? "/usr/bin:/bin")),
       },
     });
     return { failed: false, stdout, stderr: "" };
@@ -284,6 +299,113 @@ export const checks = [
     },
   },
   {
+    id: "merged-git-identity-is-copied-and-git-points-at-it",
+    title: "GIT_CONFIG_GLOBAL names a storage file, and a row actually copies the host's gitconfig there",
+    why:
+      "The template pointed GIT_CONFIG_GLOBAL at ~/.pi/agent/gitconfig, and no such file exists on this " +
+      "machine and nothing created one. A missing global config is not an error to git, so every commit in " +
+      "a box was authored `Box Workload <workload@example.invalid>` - the pack's fallback - and nothing " +
+      "anywhere reported it. Both halves have to hold: the variable has to name a path inside the run's " +
+      "storage, and a [[storage.files]] row has to put a file there. A variable pointing at a path no row " +
+      "fills is exactly the defect this replaced.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const data = resolved(context);
+      if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
+
+      const gitEnv = data.box_toml?.tool?.git?.env ?? {};
+      const global = gitEnv.GIT_CONFIG_GLOBAL;
+      if (global === undefined) {
+        throw new Error("the merged [tool.git.env] sets no GIT_CONFIG_GLOBAL, so git reads the host's config or none");
+      }
+      if (!String(global).includes("/storage/") || !String(global).endsWith("/gitconfig")) {
+        throw new Error(
+          "GIT_CONFIG_GLOBAL is " + global + ", which is not a gitconfig inside the run's storage. A host path " +
+            "here is what made every boxed commit fall back to the pack's `Box Workload` identity.",
+        );
+      }
+
+      /*
+       * The row is what makes the path real. Matched on the target rather than the source, because the
+       * source may be optional and absent on a given machine: an absent source is a legitimate skip, an
+       * absent ROW is the defect.
+       */
+      const copies = data?.copies ?? [];
+      const row = copies.find((copy) => String(copy?.target ?? "").endsWith("/pi/gitconfig"));
+      if (row === undefined) {
+        throw new Error(
+          "no [[storage.files]] row targets pi/gitconfig, so GIT_CONFIG_GLOBAL names " + global + " and nothing " +
+            "writes it. git then starts with no identity, which it does not report.",
+        );
+      }
+      return "GIT_CONFIG_GLOBAL -> " + String(global).split("/storage/")[1] + " (" + row.action + ")";
+    },
+  },
+  {
+    id: "merged-github-routes-carry-the-shapes-git-and-gh-need",
+    title: "git's route is basic_auth with inject always, and the API's route is a token-prefixed header",
+    why:
+      "git sends a token as the PASSWORD of a user:password pair and only after the server asks, so a plain " +
+      "Bearer header route leaves `git push` unauthenticated with no visible error. Box's own recipe is " +
+      "`placement = basic_auth` with `inject = always`; the GitHub API wants `Authorization: token <t>` " +
+      "instead, which is a `prefix` on a header route. Getting either shape wrong produces a run that starts " +
+      "and a push or an API call that fails as if the token were bad.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const data = resolved(context);
+      if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
+      const egress = data.box_toml?.egress ?? {};
+
+      const git = egress.github;
+      if (git === undefined) throw new Error("the merged profile declares no [egress.github], so git push reaches nothing");
+      if (!(git.destinations ?? []).includes("github.com")) {
+        throw new Error("[egress.github] does not name github.com: " + JSON.stringify(git.destinations));
+      }
+      const gs = git.secret ?? {};
+      if (gs.placement !== "basic_auth") {
+        throw new Error(
+          "[egress.github] secret.placement is " + String(gs.placement) + ", not `basic_auth`. git sends the " +
+            "token as a password pair, so any other placement leaves `git push` with no credential.",
+        );
+      }
+      if (gs.inject !== "always") {
+        throw new Error(
+          "[egress.github] secret.inject is " + String(gs.inject) + ", not `always`. Under the `phantom` " +
+            "default the credential is attached only to a request carrying the placeholder, which git never sends.",
+        );
+      }
+
+      const api = egress["github-api"];
+      if (api === undefined) throw new Error("the merged profile declares no [egress.github-api], so gh reaches nothing");
+      if (!(api.destinations ?? []).includes("api.github.com")) {
+        throw new Error("[egress.github-api] does not name api.github.com: " + JSON.stringify(api.destinations));
+      }
+      const as = api.secret ?? {};
+      if (as.prefix !== "token ") {
+        throw new Error(
+          "[egress.github-api] secret.prefix is " + JSON.stringify(as.prefix) + ". The API takes " +
+            "`Authorization: token <token>`, so the default `Bearer ` is refused by GitHub.",
+        );
+      }
+
+      /*
+       * And codeload must NOT share the always-injected route: `always` attaches the credential to every
+       * request to its destinations, so folding archive downloads in would send the token to a host that
+       * asked for nothing.
+       */
+      const codeload = egress.codeload;
+      if (codeload?.secret?.ref !== undefined) {
+        throw new Error(
+          "[egress.codeload] carries a credential. It exists to keep codeload OUT of the always-injected " +
+            "github route, so a token is not sent to a host that never asked for one.",
+        );
+      }
+      return "git -> basic_auth+always, api -> token prefix, codeload anonymous";
+    },
+  },
+  {
     id: "merged-denies-still-name-real-paths",
     title: "Every merged deny resolves to a path this machine has, so no deny is silently void",
     why:
@@ -464,4 +586,22 @@ function readTemplateDenies(context) {
   const text = readFileSync(join(context.root, "profile", "profile.toml"), "utf8");
   const block = /^deny\s*=\s*\[([\s\S]*?)\]/m.exec(text)?.[1] ?? "";
   return [...block.matchAll(/"([^"]+)"/g)].map((found) => found[1]);
+}
+
+/**
+ * Drop every `node_modules/.bin` entry from a PATH.
+ *
+ * Box refuses to declare an MCP server when the PATH it inherits holds a folder inside the workspace,
+ * and drops the server with a `skipped` row rather than stopping. Under an npm script the repository's
+ * own `node_modules/.bin` is on PATH, so the same staged profile resolved with no MCP server, and the
+ * checks that read the server's table failed for a reason that had nothing to do with the profile.
+ *
+ * The removal is by name, not by path: a dependency bin folder inside any workspace is refused by Box
+ * for the same reason, and the checks have no business depending on one.
+ */
+export function withoutDependencyBins(path) {
+  return path
+    .split(":")
+    .filter((entry) => entry !== "" && !entry.endsWith("/node_modules/.bin"))
+    .join(":");
 }

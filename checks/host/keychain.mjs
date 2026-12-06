@@ -124,11 +124,15 @@ export const checks = [
   },
   {
     id: "route-secrets-are-distinct",
-    title: "No two routes share one keychain item, so revoking one provider cannot break another",
+    title: "No two PROVIDERS share one keychain item, so revoking one cannot break another",
     why:
       "Two routes reading one item is invisible until the key is rotated for one provider, at which " +
       "point the other provider starts failing with an authentication error that names nothing about " +
-      "the shared item.",
+      "the shared item. The unit is the PROVIDER, not the route: one provider legitimately needs two " +
+      "route shapes for one credential, because git sends a token as a password pair and the GitHub " +
+      "API wants `Authorization: token`. Both read `gh:github.com`, and that is the point - `gh auth " +
+      "login` is what rotates it, so a token refreshed there serves git and the API together. The " +
+      "first version of this check keyed on the route name and flagged that as a collision.",
     kind: "host",
     skip: skipWithoutKeychain,
     run(context) {
@@ -136,11 +140,25 @@ export const checks = [
       const seen = new Map();
       const shared = [];
       for (const { provider, reference } of references) {
-        if (seen.has(reference)) shared.push("keychain://" + reference + " is used by " + seen.get(reference) + " and " + provider);
-        else seen.set(reference, provider);
+        /*
+         * One credential legitimately feeds more than one route shape - git needs `basic_auth` with
+         * `inject = always` and the GitHub API needs a `token ` prefix, and both read the item `gh auth
+         * login` maintains. So routes are grouped by the provider they belong to, and the provider is the
+         * part of the route name before the first `-`: `github` and `github-api` are one provider, and
+         * `opencode-go-private` is `opencode`.
+         *
+         * A prefix is a convention, not a guess: two routes that share an item and do NOT share it are the
+         * finding, which is the case where revoking one provider's key silently breaks another.
+         */
+        const group = provider.split("-")[0];
+        if (seen.has(reference)) {
+          const first = seen.get(reference);
+          if (first !== group) shared.push("keychain://" + reference + " is used by " + first + " and " + group);
+        } else seen.set(reference, group);
       }
       if (shared.length > 0) throw new Error(shared.join("\n"));
-      return references.length + " routes, each with its own item";
+      const providers = new Set(references.map((entry) => entry.provider.split("-")[0]));
+      return references.length + " routes over " + providers.size + " providers, each provider with its own item";
     },
   },
   {

@@ -54,6 +54,22 @@ for service in litellm openrouter opencode-go-private; do
 done
 ```
 
+**GitHub is different, and the difference is the point.** The two GitHub routes read the item
+`gh:github.com`, which `gh auth login` already created on a machine set up for the agent account.
+Nothing here creates it, because that item is a GitHub token with an expiry and a scope that
+`gh auth login` maintains and a `security add-generic-password` copy would not:
+
+```sh
+gh auth login                          # as the agent account
+security find-generic-password -ws 'gh:github.com' ~/.agent/agent.keychain-db >/dev/null \
+  && echo 'present' || echo 'absent: git push and the GitHub API stay unauthenticated in a box'
+```
+
+It is optional on purpose. A machine without it still installs and still starts a run: the two
+GitHub routes then have no item to read. That is why they are the only routes whose absence is a
+loss of capability rather than a refused start - `box run` stops on `B0113` for a route whose item
+is missing, so a profile cannot ship one unconditionally.
+
 If that file does not exist yet, create one first, so provider keys stay out of your login keychain:
 
 ```sh
@@ -183,7 +199,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-72 checks: 34 static, 9 render, 8 bootstrap, 12 host, 5 exec, 4 runner. A check's `why` field says what breaks
+74 checks: 34 static, 9 render, 8 bootstrap, 14 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -214,6 +230,30 @@ that mistake.
 
 When you change a file, add or update a check that can fail, then re-run the suite. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Git and GitHub in a box
+
+A session can commit, push and use `gh`. Three pieces make that work, and the first was broken in a
+way nothing reported.
+
+**Identity.** The host's `~/.agent/gitconfig` is copied into the box's agent directory, and
+`GIT_CONFIG_GLOBAL` points at the copy. Before this, that variable named `~/.pi/agent/gitconfig`,
+which does not exist on a normal machine — and a missing global config is not an error to git, so
+every boxed commit was authored `Box Workload <workload@example.invalid>` with nothing said. The copy
+is `optional = true`, so a machine without the file still starts.
+
+**Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
+considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`
+already stored, read on the host by the keychain plugin — nothing is exported and no token is written
+into any file here.
+
+**The GitHub API.** `gh` needs a second route shape for the same token, because the API wants
+`Authorization: token <t>` while git wants a password pair.
+
+What this does *not* give you: SSH transport into the box, and commit **signing**. Signing needs the
+key file itself (`user.signingkey` names `~/.agent/ssh/...`), which is a read grant a profile cannot
+safely claim while that folder is closed. Commits made in a box are therefore unsigned; verify them
+by author, or sign on the host.
 
 ## MCP servers
 
