@@ -79,8 +79,13 @@ export const checks = [
             "pack's filtered settings.json and loses its default model and provider.",
         );
       }
-      const directories = /^directories\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1] ?? "";
-      if (!directories.includes('"pi"')) {
+      /*
+       * Scoped to the [storage] table, not the first `directories` line in the file: the profile now also
+       * declares a TOOL's storage (`[tool.git.storage]` with `directories = ["config"]`), and matching the
+       * first one made this check fail on a correct profile.
+       */
+      const storageTable = /^\[storage\]\ndirectories\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1] ?? "";
+      if (!storageTable.includes('"pi"')) {
         throw new Error("PI_CODING_AGENT_DIR names ${{ storage.pi }} but [storage] directories does not declare it");
       }
       // The rows that populate it, and the reason they must be there rather than only the directory.

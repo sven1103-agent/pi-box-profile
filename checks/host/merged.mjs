@@ -331,15 +331,45 @@ export const checks = [
        * source may be optional and absent on a given machine: an absent source is a legitimate skip, an
        * absent ROW is the defect.
        */
+      /*
+       * The row is what makes the path real, and it must be found by DERIVING the target from the path
+       * rather than by a literal. The first version looked for `pi/gitconfig` and went on passing the
+       * NAME while the file had moved to tool storage - which is exactly the shape of the defect this
+       * check exists for: a path nothing writes.
+       *
+       * The property is stronger than "a row exists": the row's file must land where git reads it, and
+       * git must have a read grant on that directory. A config in the AGENT's storage is unreadable by
+       * git, because git runs in its own tool sandbox - measured, `git config --global user.name`
+       * answering `fatal: unable to access ...: Operation not permitted`.
+       */
       const copies = data?.copies ?? [];
-      const row = copies.find((copy) => String(copy?.target ?? "").endsWith("/pi/gitconfig"));
+      /*
+       * The row's target is relative to the storage root and drops the profile's own name:
+       * `.../storage/<profile>/default/tool/git/config/gitconfig` is `tool/git/config/gitconfig` in a
+       * row. Splitting on `/storage/` kept the profile name and the `default` segment, so the match
+       * failed on a row that was there - the second time this line has been wrong in the same way.
+       */
+      const afterName = String(global).split("/storage/")[1] ?? "";
+      const target = afterName.split("/").slice(2).join("/");
+      const row = copies.find((copy) => String(copy?.target ?? "").endsWith(target));
       if (row === undefined) {
         throw new Error(
-          "no [[storage.files]] row targets pi/gitconfig, so GIT_CONFIG_GLOBAL names " + global + " and nothing " +
-            "writes it. git then starts with no identity, which it does not report.",
+          "no [[storage.files]] row targets " + target + ", so GIT_CONFIG_GLOBAL names " + global + " and " +
+            "nothing writes it. git then starts with no identity, which it does not report.",
         );
       }
-      return "GIT_CONFIG_GLOBAL -> " + String(global).split("/storage/")[1] + " (" + row.action + ")";
+
+      const folder = target.slice(0, target.lastIndexOf("/"));
+      const toolRead = data?.box_toml?.tool?.git?.filesystem?.read ?? [];
+      const granted = toolRead.some((entry) => String(entry).endsWith("/" + folder) || String(entry).endsWith(folder));
+      if (!granted) {
+        throw new Error(
+          "[tool.git.filesystem] read does not reach " + folder + ", so the git TOOL cannot read the config " +
+            "even though it was copied. git runs in its own sandbox; a grant on the agent's side does not " +
+            "reach it. Measured: `fatal: unable to access ...: Operation not permitted`.",
+        );
+      }
+      return "GIT_CONFIG_GLOBAL -> " + target + " (" + row.action + "), read by the git tool";
     },
   },
   {

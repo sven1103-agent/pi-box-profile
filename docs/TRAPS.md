@@ -790,3 +790,76 @@ self-test calls a tool directly, or stops reading `BOX_SHELL_PATH`.
 **And `BOX_SHELL_PATH` survives an `[agent] command` override**, because `@box/pi` sets it in its own
 `[env]` and the profile does not touch it. That is what makes the throwaway profile able to dispatch
 to tools at all.
+
+---
+
+## 32. A config the git tool must read cannot live in the agent's storage
+
+`GIT_CONFIG_GLOBAL` pointed at a file copied into the agent's directory, and git answered:
+
+```console
+$ git config --global user.name
+fatal: unable to access '.../storage/<profile>/default/agent/pi/gitconfig':
+       Operation not permitted
+```
+
+The file was there. The problem was which sandbox needed it: `git` runs as a **tool**, in its own
+sandbox, which reaches only what `[tool.git.filesystem]` lists. The agent's directory is not in that
+list — and a grant on the agent's side does not reach a tool's sandbox any more than a tool's reach
+reaches the agent.
+
+Box's own mechanism for this is a tool's storage: `.../default/tool/<tool>/<dir>/`, which the agent
+cannot reach and the tool reaches only through its own entries.
+
+```toml
+[tool.git.storage]
+directories = ["config"]
+
+[[tool.git.storage.files]]
+source = "${{ home }}/.agent/gitconfig"
+target = "config/gitconfig"
+mode = "copy"          # a tool's row STATES its mode; without it Box refuses the row
+optional = true
+sync = true
+
+[tool.git.filesystem]
+read = ["${{ storage.config }}"]
+
+[tool.git.env]
+GIT_CONFIG_GLOBAL = "${{ storage.config }}/gitconfig"
+```
+
+Two Box refusals worth knowing, both measured: a tool's row needs `mode` (`tool.git.storage.files[0]
+needs mode`), and its target must start with one of its own `directories` (`target = "pi/gitconfig"`
+starts with `pi`, which `[tool.git.storage] directories` does not name).
+
+`merged-git-identity-is-copied-and-git-points-at-it` derives the row's target from
+`GIT_CONFIG_GLOBAL` rather than matching a literal, and separately requires the git tool's `read` to
+reach it — because those are the two ways this fails, and each passes on its own.
+
+## 33. A self-test can report a PASS for a failure, and did
+
+The first working self-test run printed:
+
+```
+FAIL  git: 'git --version' through the box shell returned ''
+PASS  git identity file: .../gitconfig names 'nothing'
+PASS  git identity: git reports fatal: unable to access '...': Operation not permitted
+```
+
+Three faults in the reporting, and the last is the dangerous one:
+
+- **An empty result was reported as a version mismatch.** The message said "Install it (brew install
+  git)" for a box whose disclosure showed git installed — the wrong instruction from the right
+  evidence.
+- **A file check passed on "nothing".** It grepped for `name =` and reported whatever it found,
+  including an empty string, as a pass.
+- **git's own error text was accepted as an identity.** The `case` matched `fatal: ...` against the
+  success branch, so the worst possible outcome — git cannot read its config — came out as `PASS`.
+
+**What this repository does.** The identity check matches `*fatal*`, `*unable*`, `*Operation not
+permitted*` and `*denied*` BEFORE the success branch; the file check fails when the name is empty; and
+an empty `git --version` says the tool did not start rather than naming an install.
+
+The general lesson is the one worth keeping: a self-test that can print `PASS` for an error is worse
+than no self-test, because it converts a defect into evidence of health.

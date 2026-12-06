@@ -58,8 +58,11 @@ case $git_version in
     'git version '*)
         pass "git: $git_version"
         ;;
+    '')
+        fail "git: 'git --version' through the box shell printed nothing, so the tool did not start. Check the [tool.git] spawn permit."
+        ;;
     *)
-        fail "git: 'git --version' through the box shell returned '$(printf '%s' "$git_version" | head -1)'. Install it (brew install git), or the [tool.git] spawn permit is missing."
+        fail "git: 'git --version' through the box shell returned '$(printf '%s' "$git_version" | head -1)'. Install it (brew install git), or its spawn permit is missing."
         ;;
 esac
 
@@ -68,18 +71,33 @@ esac
 # Read the file the storage row copies in, then confirm git actually uses it. Both matter: a missing
 # global config is NOT an error to git, so it falls back to the pack's `Box Workload
 # <workload@example.invalid>`, which is a valid commit by a wrong author.
-config="$PI_CODING_AGENT_DIR/gitconfig"
+# git reads it through git itself, so ask git rather than guessing the path: the file lives in the
+# GIT TOOL's storage, not the agent's, and a self-test that hardcoded the agent path re-failed on every
+# correct profile.
+config=$(via_shell 'git config --global --list --show-origin' | sed -n 's/^file:\([^[:space:]]*\)[[:space:]].*/\1/p' | head -1)
 if [ -r "$config" ]; then
     name=$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*//p' "$config" | head -1)
-    pass "git identity file: $config names '${name:-nothing}'"
+    if [ -n "$name" ]; then
+        pass "git identity file: $config names '$name'"
+    else
+        fail "git identity file: $config is readable and holds no user name, so the copy arrived empty or the source has no [user] section"
+    fi
 else
-    fail "git identity file: $PI_CODING_AGENT_DIR/gitconfig is absent or unreadable. The storage row sources ~/.agent/gitconfig; check that it and the keychain plugin's [protect] list still allow it."
+    fail "git identity file: git names no readable global config. The copy targets the git tool's storage; check the [[tool.git.storage.files]] row, its [tool.git.filesystem] read grant, and the keychain plugin's [protect] list."
 fi
 
 user_name=$(via_shell 'git config --global user.name')
 case $user_name in
-    '' | 'Box Workload')
-        fail "git identity: git reports user.name '${user_name:-unset}'. A missing global config is not an error to git, so this is silent - GIT_CONFIG_GLOBAL must name the copied file."
+    '')
+        fail "git identity: git reports no user.name. A missing global config is not an error to git, so this is silent - GIT_CONFIG_GLOBAL must name the copied file."
+        ;;
+    'Box Workload')
+        fail "git identity: git reports the pack's fallback 'Box Workload', so GIT_CONFIG_GLOBAL does not reach the copied file."
+        ;;
+    *fatal* | *unable* | *Operation\ not\ permitted* | *denied*)
+        # Matched BEFORE the success branch. The previous version printed this as a PASS, which is the
+        # worst possible outcome for a failure: git's error text was accepted as an identity.
+        fail "git identity: git cannot read its global config: $(printf '%s' "$user_name" | head -1)"
         ;;
     *)
         pass "git identity: git reports $user_name"

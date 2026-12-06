@@ -123,20 +123,48 @@ deny_write = [
 
 # git reads the agent's own config, never the host's.
 #
-# The target is a STORAGE copy rather than a host path, because the host path did not exist and
-# nothing created it: this template pointed `GIT_CONFIG_GLOBAL` at `~/.pi/agent/gitconfig`, which
-# is absent on this machine, so every commit in a box was authored `Box Workload
-# <workload@example.invalid>` - the pack's fallback - and nothing reported a problem. A missing
-# global config is not an error to git, which is what made it silent.
+# THE FILE LIVES IN THE GIT TOOL'S OWN STORAGE, and that is not tidiness. `git` does not run in the
+# agent's sandbox: Box resolves a bare name and runs it in a [tool.<name>] sandbox, which reaches what
+# that table's `filesystem` lists and nothing else. A config copied into the agent's directory is
+# therefore unreadable BY GIT, and git says so only when asked:
 #
-# `[[storage.files]]` below copies the host's agent gitconfig in, so the identity and the signing
-# settings are the ones the host already uses. `optional = true` keeps a machine without that file
-# starting: git then takes the pack's identity, which is the old behaviour rather than a failure.
+#   $ git config --global user.name
+#   fatal: unable to access '.../storage/<profile>/default/agent/pi/gitconfig':
+#          Operation not permitted
 #
-# Commit SIGNING still needs the key itself, which no copy can provide - see the note beside the
-# signing rows in projection/ and docs/TRAPS.md.
+# Measured from a real session, which is also how long that had been true without being reported: a
+# commit still succeeds under the pack's fallback author.
+#
+# So the copy target is a tool storage directory (see [tool.git.storage] below), and `storage.config`
+# names it. The tool's own [tool.git.filesystem] read entry is what grants it.
+# --- THE GIT TOOL'S OWN STORAGE -----------------------------------------------------------
+#
+# A tool's storage is `.../default/tool/<tool>/<dir>/`, which the AGENT cannot reach and the tool
+# reaches only through its own `read` and `write` entries. That is what makes it the right home for a
+# config the git tool must read and the agent has no reason to write.
+#
+# `mode = "copy"` is required here: a tool's row states its mode, and Box refuses the row without one
+# - measured, "`tool.git.storage.files[0]` needs `mode`". The agent-side rows take no mode because
+# "copy" is their default.
+#
+# The source is `~/.agent/gitconfig`, which is neither the box home nor the workspace, so Box copies it.
+# It was refused for a while anyway because the keychain plugin protected that whole folder; the
+# plugin now protects its database file instead, which is all it needs.
+[tool.git.storage]
+directories = ["config"]
+
+[[tool.git.storage.files]]
+source = "${{ home }}/.agent/gitconfig"
+target = "config/gitconfig"
+mode = "copy"
+optional = true
+sync = true
+
+[tool.git.filesystem]
+read = ["${{ storage.config }}"]
+
 [tool.git.env]
-GIT_CONFIG_GLOBAL = "${{ storage.pi }}/gitconfig"
+GIT_CONFIG_GLOBAL = "${{ storage.config }}/gitconfig"
 GIT_CONFIG_SYSTEM = "/dev/null"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
@@ -234,20 +262,6 @@ keep = [
 [[storage.files]]
 source = "${{ home }}/.pi/agent/mcp.json"
 target = "pi/mcp.json"
-optional = true
-sync = true
-
-# The agent's git identity, copied from the host's agent root so a boxed commit is authored by the
-# same person as a host one. This lived nowhere before: `GIT_CONFIG_GLOBAL` pointed at a file under
-# `~/.pi/agent` that does not exist, and a missing global config is not an error to git - so the
-# pack's `Box Workload <workload@example.invalid>` was used and nothing said so.
-#
-# A source may not lie in the box home or the workspace, and `~/.agent` is neither. It was refused
-# anyway while the keychain plugin protected that whole folder; the plugin now protects its
-# database file instead, which is the only thing it needs.
-[[storage.files]]
-source = "${{ home }}/.agent/gitconfig"
-target = "pi/gitconfig"
 optional = true
 sync = true
 
