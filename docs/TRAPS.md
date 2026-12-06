@@ -863,3 +863,41 @@ an empty `git --version` says the tool did not start rather than naming an insta
 
 The general lesson is the one worth keeping: a self-test that can print `PASS` for an error is worse
 than no self-test, because it converts a defect into evidence of health.
+
+---
+
+## 34. A grant on the run's storage is dropped on a fresh box
+
+The identity file was copied into the agent's storage and the git tool given a read on that folder:
+
+```toml
+[tool.git.filesystem]
+read = ["${{ storage.pi }}"]
+```
+
+It worked on a box that had already run, and failed on a fresh one:
+
+```
+! dropped /.../storage/<profile>/default/agent/pi from tool git: not on this host
+```
+
+Box resolves grants at start-up and drops one whose path is absent on the host. On a first run the
+storage folder is created *later* in the same start-up, so the grant is gone, git reads no config, and
+the failure surfaces only after the self-test — as `GIT_CONFIG_GLOBAL is unset in the git tool's
+environment`.
+
+This is the worst kind of shape: correct on a developer's machine, wrong on the operator's first run.
+
+**What this repository does.** The identity travels in `[tool.git.env]` as `GIT_AUTHOR_NAME`,
+`GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`. A later `[tool.git.env]` overrides
+the pack's values, and an environment variable needs no path to exist. `GIT_CONFIG_GLOBAL = "/dev/null"`
+because with those four set git needs no file — and that also keeps the host's own `~/.gitconfig` out
+of the box.
+
+The values are read by `bin/render.mjs` from the operator's `git config --global`, so no identity is
+hardcoded in the template. `merged-git-identity-is-the-operators-not-the-packs-fallback` fails on the
+pack's placeholder, on an empty value, or on an author/committer disagreement.
+
+A tool's own storage (`[tool.<name>.storage]`) would avoid all of this and is **not available to a
+profile**: it is documented for a tool table's full form, but the CLI drops the table, so `box.toml`
+carries no `[tool.git.storage]`, nothing creates the folder, and its copy row never materialises.

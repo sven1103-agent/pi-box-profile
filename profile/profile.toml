@@ -121,45 +121,32 @@ deny_write = [
 # and sets PI_CODING_AGENT_DIR there. A grant on that folder would hand the agent the host's
 # auth.json, and Box refuses it anyway: a storage source may not lie in a write grant.
 
-# git reads the agent's own config, never the host's.
+# git's identity is set through the TOOL's environment, and that choice is worth explaining because the
+# two obvious alternatives both fail.
 #
-# THE FILE LIVES IN THE GIT TOOL'S OWN STORAGE, and that is not tidiness. `git` does not run in the
-# agent's sandbox: Box resolves a bare name and runs it in a [tool.<name>] sandbox, which reaches what
-# that table's `filesystem` lists and nothing else. A config copied into the agent's directory is
-# therefore unreadable BY GIT, and git says so only when asked:
+# A copied config file needs the git tool to have a read grant on wherever it landed. That is a grant on
+# a path inside the run's storage, and on a FRESH box the folder does not exist yet when Box resolves
+# grants - so Box drops it (`dropped ... from <path> from tool git: not on this host`) and git then
+# reports no global config at all. Measured twice, once on a box that had run before (where it worked)
+# and once fresh (where it did not), which is the shape of a defect that only an operator's first run
+# meets.
 #
-#   $ git config --global user.name
-#   fatal: unable to access '.../storage/<profile>/default/agent/pi/gitconfig':
-#          Operation not permitted
+# A tool's own storage would be the natural home and is not available: `[tool.<name>.storage]` is
+# documented for a tool table's full form, but the CLI drops it from a profile, so nothing creates
+# `.../tool/git/config/` and the copy row's target never materialises.
 #
-# Measured from a real session, which is also how long that had been true without being reported: a
-# commit still succeeds under the pack's fallback author.
+# The environment has neither problem. A later [tool.git.env] wins over the pack's values - the pack
+# sets the same four variables to `Box Workload <workload@example.invalid>` - and it needs no path to
+# exist at start-up. [tool.git.env] takes literal values, so the identity is written out rather than
+# derived; that is the cost, and it is why checks/host/merged.mjs asserts the four names are not the
+# pack's fallback.
 #
-# So the copy goes into the agent's storage and the GIT TOOL is granted a read on it - see
-# [tool.git.filesystem] below, which is the half that was missing.
-# --- WHERE THE GIT TOOL READS IT ---------------------------------------------------------
-#
-# The config is copied into the AGENT's storage, and the GIT TOOL is granted a read on that folder.
-# Both halves are needed and the second is the one that was missing: `git` runs as a tool in its own
-# sandbox, which reaches only what `[tool.git.filesystem]` lists, so a file in the agent's directory is
-# invisible to it. Measured: `git config --global user.name` answering
-# `fatal: unable to access '.../agent/pi/gitconfig': Operation not permitted`.
-#
-# A TOOL'S OWN STORAGE WOULD BE THE OBVIOUS HOME AND IS NOT AVAILABLE HERE. `[tool.<name>.storage]` is
-# documented as part of a tool table's full form, but this profile may not hold it: Box's CLI drops the
-# table, so `box.toml` carries no `[tool.git.storage]`, nothing creates the folder, and the copy row's
-# target then never materialises - measured, with `git` reporting no global config at all. A tool's
-# storage belongs to a PACK. So the row goes in [storage] and the grant here does the rest.
-#
-# The grant names `${{ storage.pi }}`, the folder the copy lands in. Box drops a grant naming a path
-# that does not exist on the host, and prints `dropped ... not on this host` - which is correct
-# behaviour and looks exactly like a missing grant.
-
-[tool.git.filesystem]
-read = ["${{ storage.pi }}"]
-
+# `GIT_CONFIG_GLOBAL = "/dev/null"` rather than a file: with the four variables set, git needs no config
+# file, and pointing it at /dev/null keeps the host's own ~/.gitconfig out of the box - the pack already
+# sets GIT_CONFIG_NOSYSTEM for the same reason.
 [tool.git.env]
-GIT_CONFIG_GLOBAL = "${{ storage.pi }}/gitconfig"
+@@GIT_IDENTITY@@
+GIT_CONFIG_GLOBAL = "/dev/null"
 GIT_CONFIG_SYSTEM = "/dev/null"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
@@ -257,19 +244,6 @@ keep = [
 [[storage.files]]
 source = "${{ home }}/.pi/agent/mcp.json"
 target = "pi/mcp.json"
-optional = true
-sync = true
-
-# The agent's git identity, copied from the host's agent root so a boxed commit is authored by the same
-# person as a host one. The target is the agent's storage because that is a directory [storage] may
-# write to; the GIT TOOL's read grant on the same folder (see [tool.git.filesystem] above) is what
-# makes it visible to the program that needs it.
-#
-# `optional = true` keeps a machine without the file starting: git then takes the pack's fallback
-# identity, which is the old behaviour rather than a failure.
-[[storage.files]]
-source = "${{ home }}/.agent/gitconfig"
-target = "pi/gitconfig"
 optional = true
 sync = true
 

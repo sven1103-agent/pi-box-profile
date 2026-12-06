@@ -19,7 +19,7 @@
  *
  * ## Three placeholders, and refusing to guess
  *
- * `@@NAME@@`, `@@MODEL_LINE@@`, `@@PROJECTION@@`. A template with an unfilled placeholder
+ * `@@NAME@@`, `@@MODEL_LINE@@`, `@@PROJECTION@@`, `@@GIT_IDENTITY@@`. A template with an unfilled placeholder
  * left in it is a Box profile naming a literal path called `@@PROJECTION@@`, which Box
  * accepts and then copies nothing from. So every placeholder is checked after rendering, and
  * an unknown one is refused by name.
@@ -30,6 +30,7 @@
  *   node bin/render.mjs --name other        a different [profile] name
  *   node bin/render.mjs --projection DIR    a different projection directory
  */
+import { execFileSync } from "node:child_process";
 import { realpathSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,6 +68,45 @@ function modelLine(model) {
   return "agent-args = [\"--model\", " + JSON.stringify(model) + "]";
 }
 
+/**
+ * The git identity lines, read from the operator's own global git config.
+ *
+ * The identity goes into `[tool.git.env]` rather than a copied config file because it needs no path to
+ * exist at start-up - see the long comment beside it in profile/profile.toml. The cost is that the
+ * values are literal, so they are read here rather than written into the template: a hardcoded name
+ * would ship one person's identity to everyone who copies this repository.
+ *
+ * `git config --global` is asked with the same environment a session gets - `GIT_CONFIG_NOSYSTEM=1` and
+ * no `-f` - so this reads the operator's config and nothing else. A machine without a name or an email
+ * renders the pack's own fallback rather than an empty string, because an empty author is a refused
+ * commit rather than a wrong one.
+ */
+export function gitIdentityLines(env = process.env) {
+  const ask = (key) => {
+    try {
+      return execFileSync("git", ["config", "--global", key], {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...env, GIT_CONFIG_NOSYSTEM: "1" },
+      }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const name = ask("user.name") || "Box Workload";
+  const email = ask("user.email") || "workload@example.invalid";
+  // Quoted TOML strings, so a quote or a backslash in either value has to be escaped or it breaks the
+  // file. git accepts any UTF-8 in these, so escaping is the only safe assumption.
+  const quoted = (value) => JSON.stringify(value);
+  return [
+    'GIT_AUTHOR_NAME = ' + quoted(name),
+    'GIT_AUTHOR_EMAIL = ' + quoted(email),
+    'GIT_COMMITTER_NAME = ' + quoted(name),
+    'GIT_COMMITTER_EMAIL = ' + quoted(email),
+  ].join("\n");
+}
+
 /** The routes file, as text, or an empty string when the projection carries none. */
 function routes() {
   try {
@@ -92,6 +132,7 @@ export function renderProfile(options = {}) {
   const rendered = template
     .replace("@@NAME@@", name)
     .replace("@@MODEL_LINE@@", modelLine(model))
+    .replace("@@GIT_IDENTITY@@", gitIdentityLines())
     .replaceAll("@@PROJECTION@@", dir);
 
   // A placeholder left in the output is a literal path Box will accept and copy nothing from.

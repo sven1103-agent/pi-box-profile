@@ -299,83 +299,49 @@ export const checks = [
     },
   },
   {
-    id: "merged-git-identity-is-copied-and-git-points-at-it",
-    title: "GIT_CONFIG_GLOBAL names a storage file, and a row actually copies the host's gitconfig there",
+    id: "merged-git-identity-is-the-operators-not-the-packs-fallback",
+    title: "The git tool's environment carries the operator's identity, not Box Workload <workload@example.invalid>",
     why:
-      "The template pointed GIT_CONFIG_GLOBAL at ~/.pi/agent/gitconfig, and no such file exists on this " +
-      "machine and nothing created one. A missing global config is not an error to git, so every commit in " +
-      "a box was authored `Box Workload <workload@example.invalid>` - the pack's fallback - and nothing " +
-      "anywhere reported it. Both halves have to hold: the variable has to name a path inside the run's " +
-      "storage, and a [[storage.files]] row has to put a file there. A variable pointing at a path no row " +
-      "fills is exactly the defect this replaced.",
+      "A boxed commit was authored `Box Workload <workload@example.invalid>` for months and nothing reported " +
+      "it, because a missing git identity is not an error - the commit succeeds under the wrong author. The " +
+      "first fix copied a config file, which needs the git TOOL to hold a read grant on the run's storage; on " +
+      "a fresh box that folder does not exist yet, Box drops the grant (`dropped ... from tool git: not on " +
+      "this host`) and git then reads no config at all. The identity therefore travels in [tool.git.env], " +
+      "which needs no path to exist and overrides the pack's own four values.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
       const data = resolved(context);
       if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
 
-      const gitEnv = data.box_toml?.tool?.git?.env ?? {};
-      const global = gitEnv.GIT_CONFIG_GLOBAL;
-      if (global === undefined) {
-        throw new Error("the merged [tool.git.env] sets no GIT_CONFIG_GLOBAL, so git reads the host's config or none");
+      const env = data.box_toml?.tool?.git?.env ?? {};
+      const keys = [
+        ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"],
+        ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"],
+      ];
+      const offenders = [];
+      for (const [author, committer] of keys) {
+        const value = env[author];
+        if (value === undefined || String(value).trim() === "") {
+          offenders.push("[tool.git.env] sets no " + author + ". git falls back to the pack's `Box Workload`, which is a valid commit by the wrong author.");
+          continue;
+        }
+        if (/^Box Workload$/.test(String(value)) || /@example\.invalid$/.test(String(value))) {
+          offenders.push(
+            "[tool.git.env] " + author + " is " + JSON.stringify(value) + ", the pack's placeholder. The renderer " +
+              "reads the operator's own `git config --global`; an unset value there means ~/.agent/gitconfig or " +
+              "the global config has no [user] section.",
+          );
+        }
+        if (env[committer] !== value) {
+          offenders.push(
+            author + " and " + committer + " differ (" + JSON.stringify(value) + " vs " + JSON.stringify(env[committer]) + "), so " +
+              "the author and the committer on one commit disagree",
+          );
+        }
       }
-      if (!String(global).includes("/storage/") || !String(global).endsWith("/gitconfig")) {
-        throw new Error(
-          "GIT_CONFIG_GLOBAL is " + global + ", which is not a gitconfig inside the run's storage. A host path " +
-            "here is what made every boxed commit fall back to the pack's `Box Workload` identity.",
-        );
-      }
-
-      /*
-       * The row is what makes the path real. Matched on the target rather than the source, because the
-       * source may be optional and absent on a given machine: an absent source is a legitimate skip, an
-       * absent ROW is the defect.
-       */
-      /*
-       * The row is what makes the path real, and it must be found by DERIVING the target from the path
-       * rather than by a literal. The first version looked for `pi/gitconfig` and went on passing the
-       * NAME while the file had moved to tool storage - which is exactly the shape of the defect this
-       * check exists for: a path nothing writes.
-       *
-       * The property is stronger than "a row exists": the row's file must land where git reads it, and
-       * git must have a read grant on that directory. A config in the AGENT's storage is unreadable by
-       * git, because git runs in its own tool sandbox - measured, `git config --global user.name`
-       * answering `fatal: unable to access ...: Operation not permitted`.
-       */
-      const copies = data?.copies ?? [];
-      /*
-       * The row's target is relative to the storage root and drops the profile's own name:
-       * `.../storage/<profile>/default/tool/git/config/gitconfig` is `tool/git/config/gitconfig` in a
-       * row. Splitting on `/storage/` kept the profile name and the `default` segment, so the match
-       * failed on a row that was there - the second time this line has been wrong in the same way.
-       */
-      const afterName = String(global).split("/storage/")[1] ?? "";
-      const target = afterName.split("/").slice(2).join("/");
-      const row = copies.find((copy) => String(copy?.target ?? "").endsWith(target));
-      if (row === undefined) {
-        throw new Error(
-          "no [[storage.files]] row targets " + target + ", so GIT_CONFIG_GLOBAL names " + global + " and " +
-            "nothing writes it. git then starts with no identity, which it does not report.",
-        );
-      }
-
-      /*
-       * The GIT TOOL must be granted the folder the copy lands in. Matched on the resolved storage path
-       * rather than on a `${{ storage.pi }}` spelling, because Box resolves the placeholder and drops a
-       * grant whose path is absent on the host (`dropped ... not on this host`) - which is correct
-       * behaviour and looks exactly like a missing grant.
-       */
-      const folder = String(global).slice(0, String(global).lastIndexOf("/"));
-      const toolRead = data?.box_toml?.tool?.git?.filesystem?.read ?? [];
-      const granted = toolRead.some((entry) => String(entry) === folder || String(entry) === folder.replace(/^\/private/, ""));
-      if (!granted) {
-        throw new Error(
-          "[tool.git.filesystem] read does not reach " + folder + ", so the git TOOL cannot read the config " +
-            "even though it was copied. git runs in its own sandbox; a grant on the agent's side does not " +
-            "reach it. Measured: `fatal: unable to access ...: Operation not permitted`.",
-        );
-      }
-      return "GIT_CONFIG_GLOBAL -> " + target + " (" + row.action + "), read by the git tool";
+      if (offenders.length > 0) throw new Error(offenders.join("\n"));
+      return "git identity: " + env.GIT_AUTHOR_NAME + " <" + env.GIT_AUTHOR_EMAIL + ">";
     },
   },
   {

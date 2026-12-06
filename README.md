@@ -283,11 +283,15 @@ When you change a file, add or update a check that can fail, then re-run the sui
 A session can commit, push and use `gh`. Three pieces make that work, and the first was broken in a
 way nothing reported.
 
-**Identity.** The host's `~/.agent/gitconfig` is copied into the box's agent directory, and
-`GIT_CONFIG_GLOBAL` points at the copy. Before this, that variable named `~/.pi/agent/gitconfig`,
-which does not exist on a normal machine — and a missing global config is not an error to git, so
-every boxed commit was authored `Box Workload <workload@example.invalid>` with nothing said. The copy
-is `optional = true`, so a machine without the file still starts.
+**Identity.** `bin/render.mjs` reads your own `git config --global user.name` and `user.email` and
+writes them into `[tool.git.env]` as the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables, overriding
+the pack's `Box Workload <workload@example.invalid>` fallback. Before this, every boxed commit was
+authored by that fallback and nothing reported it — a missing identity is not an error to git.
+
+It travels in the environment rather than a copied config file because a file needs the git *tool* to
+hold a read grant on the run's storage, and on a fresh box that folder does not exist when grants are
+resolved: Box drops the grant and git reads nothing. A machine with no `user.name` renders the pack's
+fallback rather than an empty author, which git would refuse.
 
 **Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
 considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`

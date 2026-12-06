@@ -71,43 +71,22 @@ esac
 # Read the file the storage row copies in, then confirm git actually uses it. Both matter: a missing
 # global config is NOT an error to git, so it falls back to the pack's `Box Workload
 # <workload@example.invalid>`, which is a valid commit by a wrong author.
-# Report FACTS, not a conclusion. The previous version derived a path and reported one sentence, which
-# cost two rounds: it could not distinguish "the row never copied" from "the file is there and git
-# cannot see it". These three lines name the variable, the folder and its contents, so the next reader
-# does not have to guess which of them is wrong.
-cfg_var=$(via_shell 'printf %s "$GIT_CONFIG_GLOBAL"')
-if [ -n "$cfg_var" ]; then
-    pass "git config variable: GIT_CONFIG_GLOBAL=$cfg_var"
-else
-    fail "git config variable: GIT_CONFIG_GLOBAL is unset in the git tool's environment, so git reads no global config whatever the profile says"
-fi
-
-cfg_dir=$(dirname "$cfg_var" 2>/dev/null)
-if [ -d "$cfg_dir" ]; then
-    if [ -f "$cfg_var" ]; then
-        pass "git config file: present, $(wc -c <"$cfg_var" | tr -d ' ') bytes"
-    else
-        fail "git config file: $cfg_dir exists but holds no $(basename "$cfg_var"). The [[tool.git.storage.files]] row did not produce its copy - check that ~/.agent/gitconfig exists on the host and that the keychain plugin's [protect] list does not cover it."
-    fi
-else
-    fail "git config folder: $cfg_dir does not exist, so the tool storage was never created. Check [tool.git.storage] directories = [\"config\"]."
-fi
-
-user_name=$(via_shell 'git config --global user.name')
-case $user_name in
+# Report FACTS, not a conclusion. An earlier version derived one path and printed one sentence, which
+# could not distinguish a copy that never happened from a file git could not see - and cost two rounds.
+#
+# The identity now travels in the git tool's ENVIRONMENT rather than a config file, so the variable to
+# check is GIT_AUTHOR_NAME: it needs no path to exist, which is exactly why it replaced the copy.
+author=$(via_shell 'printf %s "$GIT_AUTHOR_NAME"')
+case $author in
     '')
-        fail "git identity: git reports no user.name. A missing global config is not an error to git, so this is silent - GIT_CONFIG_GLOBAL must name the copied file."
+        fail "git identity variable: GIT_AUTHOR_NAME is unset in the git tool's environment, so a commit is authored by the pack's fallback"
         ;;
     'Box Workload')
-        fail "git identity: git reports the pack's fallback 'Box Workload', so GIT_CONFIG_GLOBAL does not reach the copied file."
-        ;;
-    *fatal* | *unable* | *Operation\ not\ permitted* | *denied*)
-        # Matched BEFORE the success branch. The previous version printed this as a PASS, which is the
-        # worst possible outcome for a failure: git's error text was accepted as an identity.
-        fail "git identity: git cannot read its global config: $(printf '%s' "$user_name" | head -1)"
+        fail "git identity variable: GIT_AUTHOR_NAME is the pack's 'Box Workload'. bin/render.mjs reads the operator's git config --global; an unset value there means no [user] section on the host."
         ;;
     *)
-        pass "git identity: git reports $user_name"
+        email=$(via_shell 'printf %s "$GIT_AUTHOR_EMAIL"')
+        pass "git identity variable: GIT_AUTHOR_NAME=$author, GIT_AUTHOR_EMAIL=${email:-empty}"
         ;;
 esac
 
