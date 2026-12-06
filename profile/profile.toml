@@ -196,6 +196,26 @@ keep = [
 # Both sources live OUTSIDE ~/.strands/box, and that is measured rather than tidy: Box
 # refuses a storage source inside its own home ("box copies no file from there") and refuses
 # one inside the workspace. ~/.config/pi-box-profile is neither.
+# --- pi's OWN MCP FILE, WHICH THE IMPORT DOES NOT WRITE HERE --------------------------
+#
+# `pi.import-mcp = true` (see [options] below) makes Box declare each server and generate its
+# spawn permit, filesystem grants and deny list. It does NOT put mcp.json where pi reads it: the
+# pack's import has a literal target, `agent/mcp.json`, which resolves to
+# .../storage/<profile>/default/agent/agent/mcp.json, while PI_CODING_AGENT_DIR points at
+# .../agent/pi (ADR-0003). pi reads its servers from its own directory, so without this row the
+# box reports every server as declared and the session starts with none:
+#
+#   $ PI_CODING_AGENT_DIR=/tmp/empty pi mcp list
+#   No MCP servers configured. Add them to /tmp/empty/mcp.json or .pi/mcp.json.
+#
+# Still one source of truth - the operator's file. Adding a server there needs no edit here.
+# checks/host/merged.mjs asserts the copy target lands inside PI_CODING_AGENT_DIR.
+[[storage.files]]
+source = "${{ home }}/.pi/agent/mcp.json"
+target = "pi/mcp.json"
+optional = true
+sync = true
+
 [[storage.files]]
 source = "@@PROJECTION@@/models.json"
 target = "pi/models.json"

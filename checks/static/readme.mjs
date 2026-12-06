@@ -273,6 +273,13 @@ export const checks = [
        * this repository's own prefix and is fine.
        */
       /*
+       * pi's OWN variables are part of the subject, not a launcher's configuration. PI_CODING_AGENT_DIR
+       * appears in a documented measurement of where pi reads its files, and treating it as foreign would
+       * forbid the README from explaining pi's behaviour. Kept as an explicit set so the next pi variable
+       * is a deliberate addition rather than a loosened rule.
+       */
+      const PI_OWN_VARIABLES = new Set(["PI_CODING_AGENT_DIR"]);
+      /*
        * The FULL variable name, not its first prefix. Filtering on the prefix `PI` was the bug: this
        * repository's own variables are `PI_BOX_*`, and everything else under `PI_` belongs to someone
        * else - so a prefix test let `PI_CENTRAL_BOX_PROFILE` through while the check reported no launcher
@@ -280,7 +287,7 @@ export const checks = [
        */
       const foreign = [...new Set(
         [...text.matchAll(/(?:^|[^A-Z0-9_])([A-Z][A-Z0-9_]*_[A-Z0-9_]+)=/gm)].map((found) => found[1]),
-      )].filter((name) => !name.startsWith("PI_BOX_"));
+      )].filter((name) => !name.startsWith("PI_BOX_") && !PI_OWN_VARIABLES.has(name));
       if (foreign.length > 0) {
         throw new Error(
           "the README sets " + foreign.map((p) => p + "_*").join(", ") + ", which is another project's " +

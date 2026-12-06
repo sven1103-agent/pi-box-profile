@@ -305,6 +305,79 @@ export const checks = [
       );
     },
   },
+  {
+    id: "the-agent-directory-receives-an-mcp-json",
+    title: "Every file pi reads at PI_CODING_AGENT_DIR is copied there, mcp.json included",
+    why:
+      "The MCP import and the second agent directory pointed at different places. @box/pi declares a " +
+      "LITERAL relative target, `agent/mcp.json`, which resolves to .../storage/<profile>/default/agent/agent; " +
+      "PI_CODING_AGENT_DIR is .../agent/pi. So `box profile show` truthfully reported the server as declared " +
+      "while pi read its own directory, found no mcp.json, and started with no MCP servers at all - measured, " +
+      "`pi mcp list` says 'No MCP servers configured' and names the path it looked in. A static check cannot " +
+      "see this: whether the file arrives is a property of Box's resolution, not of this repository's text.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const result = box(context, ["profile", "show", context.name, "--format", "json", "--full"], {
+        allowFailure: true,
+      });
+      if (result.failed) throw new Error("box profile show refused the staged profile:\n" + result.stderr);
+
+      let document;
+      try {
+        document = JSON.parse(result.stdout);
+      } catch {
+        throw new Error("box printed no JSON; cannot check where the files land");
+      }
+      const flat = JSON.stringify(document);
+      const agentDir = /"PI_CODING_AGENT_DIR"\s*:\s*"([^"]+)"/.exec(flat)?.[1];
+      if (agentDir === undefined) throw new Error("the resolved profile sets no PI_CODING_AGENT_DIR");
+
+      /*
+       * The property: pi reads mcp.json from the directory PI_CODING_AGENT_DIR names. So a row must
+       * copy an mcp.json to a target that lands INSIDE that directory. Storage targets are reported
+       * relative to the storage root as `agent/<dir>/...`, and the agent directory is `.../agent/<dir>`
+       * - so the tail of the target is what has to match, not the whole path.
+       */
+      const rows = [...flat.matchAll(/"source":\s*"([^"]*mcp\.json)"[\s\S]{0,300}?"target":\s*"([^"]+)"/g)];
+      const inside = rows.filter((row) => {
+        /*
+         * `agent/pi/mcp.json` is relative to the storage root, where `agent/` is the profile's directory
+         * and `<dir>/mcp.json` is under it - so dropping one leading segment leaves `pi/mcp.json`, and
+         * PI_CODING_AGENT_DIR is the FOLDER `.../agent/pi`. Compare the folder, not the file: the first
+         * version compared the file against a directory and failed on a correct profile.
+         */
+        const under = row[2].replace(/^agent\//, "");
+        const folder = under.slice(0, under.lastIndexOf("/"));
+        return agentDir.endsWith("/" + folder);
+      });
+      if (inside.length === 0) {
+        const where = rows.length === 0 ? "no mcp.json is copied at all" : rows.map((row) => row[2]).join(", ");
+        throw new Error(
+          "pi reads mcp.json from " + agentDir + ", and " + where + ". A session therefore starts with no MCP " +
+            "servers, even when `box profile show` reports each one as declared - the declared table is the " +
+            "spawn and policy configuration, not the agent's own file.",
+        );
+      }
+
+      /*
+       * And the import itself has to stay on, or the file arrives with no [mcp.<name>] table behind it -
+       * pi would spawn the server with none of the grants and deny lists Box generates for it. Read from
+       * the JSON's own `mcp.servers`, not by grepping the document: the first version looked for the
+       * substring `"mcp": {"unstarted"`, which every resolved profile contains, so the check passed with
+       * the import switched off.
+       */
+      const declared = document?.mcp?.servers ?? [];
+      if (declared.length === 0) {
+        throw new Error(
+          "the resolved profile declares no MCP server, so the copied file has no [mcp.<name>] table behind " +
+            "it: pi would spawn each server with none of the grants or deny lists Box generates. Turn on " +
+            "`pi.import-mcp` in [options].",
+        );
+      }
+      return "mcp.json reaches " + agentDir.split("/").slice(-2).join("/") + ", and the server is declared";
+    },
+  },
 ];
 
 /** The deny values the template declares, in the template's own spelling. */

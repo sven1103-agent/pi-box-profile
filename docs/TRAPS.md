@@ -403,3 +403,34 @@ auto-compaction fired far too early.
 One model is deliberately absent from the host's list and present here: `Qwen/Qwen3.6-35B-A3B` has no
 usable `max_input_tokens` in `/v1/model/info`, so pi's discovery SKIPS it. Naming it in the projection is
 what makes it selectable inside the box.
+
+---
+
+## 20. The MCP import writes to the pack's directory, and pi reads its own
+
+**Measured** from the resolved profile:
+
+```
+PI_CODING_AGENT_DIR = ".../storage/pi-box-profile/default/agent/pi"
+copy  ~/.pi/agent/mcp.json -> agent/pi/mcp.json      # after the fix
+mcp   playwright declared from ~/.pi/agent/mcp.json
+```
+
+`@box/pi` declares `[[mcp-servers]]` with a LITERAL relative target, `agent/mcp.json`, which resolves under
+the storage root to `.../agent/agent/mcp.json`. This profile redirects pi to `.../agent/pi` (ADR-0003), so
+the two never met. `box profile show` reported the server as declared and the session started with none:
+
+```
+$ PI_CODING_AGENT_DIR=/tmp/empty pi mcp list
+No MCP servers configured. Add them to /tmp/empty/mcp.json or .pi/mcp.json.
+```
+
+**Consequence.** Two things are needed, and they are not interchangeable. `pi.import-mcp = true` makes Box
+declare the server and generate its spawn, filesystem and policy configuration. A `[[storage.files]]` row
+copying `~/.pi/agent/mcp.json` to `pi/mcp.json` is what puts the file where pi reads it. Neither alone is
+enough, and neither fails loudly.
+
+A profile cannot retarget the import: the target is the pack's, and a second row on the same target is
+refused. `the-agent-directory-receives-an-mcp-json` resolves the profile with
+`box profile show --format json --full` and asserts both halves - it is a `host` check precisely because a
+grep over this repository cannot fail on the defect.

@@ -183,7 +183,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-69 checks: 34 static, 8 render, 8 bootstrap, 10 host, 5 exec, 4 runner. A check's `why` field says what breaks
+70 checks: 34 static, 8 render, 8 bootstrap, 11 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -232,12 +232,34 @@ With it on, `box profile show <name>` prints each server and where it came from:
 
 ```
 pi.import-mcp        "true"  (your profile)
+copy ~/.pi/agent/mcp.json -> agent/pi/mcp.json (will copy)
 mcp      playwright declared from ~/.pi/agent/mcp.json
 ```
 
-Box writes the whole `[mcp.playwright]` table itself — command, environment, npm cache inside the box's
-storage, filesystem grants and the `deny` list. That is why this profile writes nothing else about a
-server: a hand-written copy would be a second source of truth drifting from your `mcp.json`.
+**Both lines are needed, and they do different jobs.** The `mcp` line is Box's declaration: it writes the
+whole `[mcp.playwright]` table — command, environment, npm cache inside the box's storage, filesystem
+grants and the `deny` list. It does *not* put the file where pi reads it.
+
+That is the second line. The pack's import has a fixed target, `agent/mcp.json`, which resolves to
+`.../storage/<profile>/default/agent/agent/mcp.json` — while this profile redirects pi to `.../agent/pi`
+(ADR-0003). pi reads its servers from **its own** agent directory, so without the copy row the box reports
+the server as declared and the session starts with none. `pi mcp list` says so plainly:
+
+```
+$ PI_CODING_AGENT_DIR=/tmp/empty pi mcp list
+No MCP servers configured. Add them to /tmp/empty/mcp.json or .pi/mcp.json.
+
+$ PI_CODING_AGENT_DIR=/tmp/with-mcp pi mcp list
+playwright: connected, 25 tools (codemode, global)
+```
+
+So the profile carries one `[[storage.files]]` row copying `~/.pi/agent/mcp.json` to `pi/mcp.json`. It is
+still one source of truth — your file — and adding a server to it needs no edit here.
+
+A static check cannot see this, because whether the file arrives is a property of Box's resolution.
+`the-agent-directory-receives-an-mcp-json` resolves the profile and asserts the copy target lands inside
+`PI_CODING_AGENT_DIR`, and that the server is still declared. It is a `host` check, so it skips without
+`box` — which is the point: this defect was invisible to a suite that only read files.
 
 ### A server that listens on a port
 
