@@ -295,6 +295,17 @@ const selftestChecks = [  {
             "is unset` on a working profile.",
         );
       }
+      /*
+       * The failure must report git's own words, not a category. An earlier version matched `<...>` and then
+       * described a mismatch as "returned ''", which was false: git prints a multi-line refusal when it has
+       * no identity, and dropping it sent the reader looking for an empty variable that was never empty.
+       */
+      if (!/Its own words/.test(script)) {
+        throw new Error(
+          "the self-test's identity failure does not quote git's own output, so a failure reports a category " +
+            "instead of the evidence - which is how 'returned \'\'' was printed about a message that existed",
+        );
+      }
       const shellRead = [...script.matchAll(/^\s*\w+=\$\{?(GIT_AUTHOR_NAME|GIT_COMMITTER_NAME)\b/gm)];
       if (shellRead.length > 0) {
         throw new Error(
@@ -302,7 +313,7 @@ const selftestChecks = [  {
             "tool's, so that read reports a failure that is not there.",
         );
       }
-      return "identity is asked of git, through the box shell";
+      return "identity is asked of git, through the box shell, and a failure quotes git";
     },
   },
   {

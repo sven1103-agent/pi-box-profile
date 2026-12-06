@@ -73,22 +73,27 @@ esac
 # <workload@example.invalid>`, which is a valid commit by a wrong author.
 # The author a commit will actually carry, asked of GIT ITSELF.
 #
-# Reading `$GIT_AUTHOR_NAME` here was wrong and reported a failure on a working profile: the variable
-# lives in the GIT TOOL's environment and this script runs in the AGENT's, which is not the same
-# environment at all. Only the program that will make the commit can say what the commit will carry.
+# Reading `$GIT_AUTHOR_NAME` here was wrong: it lives in the GIT TOOL's environment and this script runs
+# in the AGENT's, so that reported `unset` on a working profile. Only the program that makes the commit
+# can say what the commit will carry.
+#
+# And the ANSWER is not always one clean line. With no identity git prints a multi-line refusal
+# ("Author identity unknown" and a paragraph of advice) rather than exiting quietly, so the output is
+# reported verbatim on failure: a matcher that looks for `<...>` throws away the one fact a reader
+# needs, and an earlier version then described the result as "returned ''", which was simply false.
 identity=$(via_shell 'git var GIT_AUTHOR_IDENT')
+# Captured separately and immediately: `via_shell` is a function, so `$?` after the assignment is
+# its status, which is the Shell's - not git's.
+status=$?
 case $identity in
-    '')
-        fail "git identity: 'git var GIT_AUTHOR_IDENT' printed nothing, so the git tool did not start"
+    *'<'*'>'*)
+        pass "git identity: $(printf '%s' "$identity" | head -1)"
         ;;
     *'Box Workload <workload@example.invalid>'*)
         fail "git identity: a commit would be authored by the pack's 'Box Workload <workload@example.invalid>'. bin/render.mjs reads the operator's git config --global; an unset value there means no [user] section on the host."
         ;;
-    *'<'*'>'*)
-        pass "git identity: $identity"
-        ;;
     *)
-        fail "git identity: 'git var GIT_AUTHOR_IDENT' returned '$(printf '%s' "$identity" | head -1)', which names no author"
+        fail "git identity: git will not author a commit (exit $status). Its own words: $(printf '%s' "$identity" | head -3 | tr '\n' ' ')"
         ;;
 esac
 

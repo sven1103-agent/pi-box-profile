@@ -935,3 +935,36 @@ the agent's environment.
 This is the third defect in this self-test of the same shape: a probe that measures the environment it
 runs in rather than the environment the software runs in. The `/bin/sh`-in-the-agent's-sandbox mistake
 and `git: not on PATH` were the first two.
+
+---
+
+## 36. `git var` answers with a refusal, not an empty string
+
+A self-test failure read:
+
+```
+FAIL  git identity: 'git var GIT_AUTHOR_IDENT' returned '', which names no author
+```
+
+Nothing was empty. With no identity configured, git prints a multi-line refusal to **stdout**:
+
+```console
+$ GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git var GIT_AUTHOR_IDENT
+Author identity unknown
+
+*** Please tell me who you are.
+```
+
+The message was a `case` pattern that only accepted `*<*>*`, and its failure branch described the result
+as `''` — so the reader was sent looking for an empty variable while the evidence sat in the output that
+had been discarded.
+
+**What this repository does.** The failure branch quotes git's first lines verbatim
+(`Its own words: ...`), because a diagnostic that replaces evidence with a category costs a round of
+guessing. `selftest-asks-git-for-the-identity-not-the-shell` fails if the quote is dropped.
+
+Two smaller traps in the same line, both worth knowing:
+
+- **`git var` writes to stdout on failure**, so `2>/dev/null` would have hidden it entirely.
+- **`$?` after a function call is the function's status.** `via_shell` is a shell function, so the exit
+  code has to be captured immediately after the assignment, not after anything else.
