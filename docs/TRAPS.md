@@ -434,3 +434,53 @@ A profile cannot retarget the import: the target is the pack's, and a second row
 refused. `the-agent-directory-receives-an-mcp-json` resolves the profile with
 `box profile show --format json --full` and asserts both halves - it is a `host` check precisely because a
 grep over this repository cannot fail on the defect.
+
+---
+
+## 21. An MCP server's sandbox is not the agent's, and it refuses `exec` by name
+
+A rule that is written on authority and wrong in the same direction: an MCP server runs in its **own**
+sandbox. `[agent.filesystem]` grants do not reach it, so a grant written there looks correct, resolves
+cleanly, and changes nothing about the program the server starts.
+
+Measured on box 0.3.3, with Playwright MCP on the host and `pi.import-mcp = true`. The server started and
+answered; every `browser_*` tool then failed, because Chrome aborted before a page opened:
+
+```
+Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/
+  Versions/<v>/Libraries/libaperitif.dylib
+Reason: tried: '.../libaperitif.dylib' (blocked by sandbox)
+```
+
+The obvious fix — add `exec` beside `read` on the server's table — does not load:
+
+```console
+$ box profile show <name>
+box: error: Box Core cannot check the policy: ... carries `[mcp.<name>.filesystem] exec`,
+            which this build does not read; write nothing — a stdio MCP server runs its
+            whole toolchain through broad exec on macOS, so it states no `exec` list; only
+            `[agent.filesystem]` takes `exec` instead.
+```
+
+So the server's six lists are `read`, `write`, `read_file`, `write_file`, `list`, `deny`. `exec` and
+`metadata` belong to `[agent.filesystem]` alone.
+
+**Falsification of `read` being enough.** Not reproducible in this repository's own environment: the
+measurement was taken where the box had no grant, and the fixed profile has not been run end to end from
+inside another sandbox (C1). The evidence is the removed denial plus Box's own vocabulary — `fs:read` on
+the bundle, no `fs:execute` action at all — not a passing browser session.
+
+**What this repository does.** `[mcp.playwright.filesystem]` carries
+`{ path = "/Applications/Google Chrome.app", optional = true, when = "macos" }`.
+
+Two details are load-bearing and both are easy to lose:
+
+- **`optional = true` is not tidiness.** Measured: an absent path in a server's `read` list resolves with
+  no complaint, so a bare path on a machine without Chrome grants nothing while reading as a grant. An
+  absent `optional` entry is dropped from the resolved table; a present one is kept.
+- **No `[mcp.playwright.network]` table.** Containment is the default and sets `HTTPS_PROXY`. Turning it
+  off would give the browser a direct connection with no gateway decision and no record.
+
+`render-grants-the-browser-to-the-mcp-server-that-starts-it` reads the rendered text and refuses a bare
+path or an `exec` list; `merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` asks Box
+for the resolved table, because the text check cannot see the merge.

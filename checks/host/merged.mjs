@@ -378,6 +378,85 @@ export const checks = [
       return "mcp.json reaches " + agentDir.split("/").slice(-2).join("/") + ", and the server is declared";
     },
   },
+  {
+    id: "merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained",
+    title: "Box keeps the Chrome read grant on the MCP server's own table, and leaves contain_egress on",
+    why:
+      "The render check reads this repository's text; only Box knows what the merge produces. Two properties " +
+      "have to survive it. The grant must land in the server's filesystem table, because a stdio server's " +
+      "sandbox does not inherit the agent's grants - measured, an agent-side grant leaves Chrome blocked and " +
+      "the startup report does not list a server's grants at all. And the server must stay gateway-contained: " +
+      "`contain_egress` defaults to true and sets HTTPS_PROXY, so a table that turns it off would give the " +
+      "browser direct network access with no gateway decision and no record.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const result = box(context, ["profile", "show", context.name, "--format", "json", "--full"], {
+        allowFailure: true,
+      });
+      if (result.failed) throw new Error("box profile show refused the staged profile:\n" + result.stderr);
+
+      let document;
+      try {
+        document = JSON.parse(result.stdout);
+      } catch {
+        throw new Error("box printed no JSON; cannot read where the server's grants landed");
+      }
+
+      /*
+       * Read the resolved BOX CONFIGURATION, not the summary. `document.mcp.servers` is the import's
+       * report - one row per server naming `server` and the `file` it came from - and the pack's own
+       * filesystem table, grants included, lives in `box_toml.mcp.<name>`. The first version of this
+       * check read the summary and found the name it wanted in a field called `server`, not `name`.
+       */
+      const servers = document?.mcp?.servers ?? [];
+      const playwright = servers.find((server) => server?.server === "playwright");
+      if (playwright === undefined) {
+        throw new Error(
+          "the resolved profile declares no playwright server, so there is no table for the browser grant to " +
+            "land in. Turn on `pi.import-mcp` in [options].",
+        );
+      }
+      const table = document?.box_toml?.mcp?.playwright;
+      if (table === undefined) {
+        throw new Error(
+          "`box_toml.mcp.playwright` holds no table. The import reported the server, and the resolved " +
+            "configuration has nothing behind it - which is the shape that starts pi with a server it cannot " +
+            "contain.",
+        );
+      }
+
+      /*
+       * Read the server's OWN filesystem read list, not the serialised document. A substring search over the
+       * whole JSON would also match the agent's table, the pack's rows, and the deny lists - and would pass
+       * on the very defect this check exists for.
+       */
+      const read = table?.filesystem?.read ?? [];
+      const granted = read.some((entry) => {
+        const path = typeof entry === "string" ? entry : entry?.path;
+        return typeof path === "string" && path.endsWith("Google Chrome.app");
+      });
+      if (!granted) {
+        throw new Error(
+          "[mcp.playwright.filesystem] read does not carry the Chrome bundle. On a machine that has Chrome the " +
+            "server starts, answers, and aborts the browser on a blocked framework library, which reads as a " +
+            "Playwright fault rather than a missing grant. Box drops an `optional` entry whose path is absent, " +
+            "so this also fails if the entry became a bare path on a machine without Chrome - which grants " +
+            "nothing and looks like a grant.",
+        );
+      }
+
+      const contain = table?.network?.contain_egress;
+      if (contain === false) {
+        throw new Error(
+          "[mcp.playwright.network] contain_egress is false, so the browser reaches the network directly with no " +
+            "gateway decision, no credential injection and no record. The profile asserts the default instead.",
+        );
+      }
+      return "playwright holds the Chrome read grant and stays gateway-contained (contain_egress " +
+        (contain === undefined ? "defaults to true" : String(contain)) + ")";
+    },
+  },
 ];
 
 /** The deny values the template declares, in the template's own spelling. */

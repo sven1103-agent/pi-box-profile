@@ -183,7 +183,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-70 checks: 34 static, 8 render, 8 bootstrap, 11 host, 5 exec, 4 runner. A check's `why` field says what breaks
+72 checks: 34 static, 9 render, 8 bootstrap, 12 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -203,6 +203,7 @@ node checks/run.mjs --json              machine-readable, for CI
 | --- | --- |
 | close another path on the host | `[filesystem] deny` in [`profile/profile.toml`](profile/profile.toml) |
 | let a session reach another host | a new `[egress.<name>]` in [`projection/routes.toml`](projection/routes.toml) |
+| let a program an MCP server starts run | `[mcp.<name>.filesystem]` in [`profile/profile.toml`](profile/profile.toml) — an agent grant does not reach a server's sandbox |
 | give a session another provider | `projection/models.json` and `projection/auth.json`, then a route |
 | keep another pi setting past the pack's filter | the `keep` list in `profile/profile.toml` |
 | change what the box's shell may do | [`profile/policy.dw`](profile/policy.dw) |
@@ -286,6 +287,52 @@ Three measured points:
 
 To change the band, edit the one rule in [`profile/policy.dw`](profile/policy.dw) and re-run
 `bin/install.sh`.
+
+### The browser the server launches
+
+An MCP server runs in **its own** sandbox. `[agent.filesystem]` grants do not reach it, and
+`box profile show` does not list a server's grants, so a browser Playwright starts is permitted by
+`[mcp.<name>.filesystem]` or by nothing.
+
+Without that grant the server starts and answers, and then Chrome aborts before a page opens:
+
+```
+Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/
+  Versions/<v>/Libraries/libaperitif.dylib
+Reason: tried: '.../libaperitif.dylib' (blocked by sandbox)
+```
+
+Every `browser_*` tool then fails with `Target page, context or browser has been closed`, because they
+all share one launch. The profile carries the grant, on the server's table:
+
+```toml
+[mcp.playwright.filesystem]
+read = [
+  { path = "/Applications/Google Chrome.app", optional = true, when = "macos" },
+]
+```
+
+Four measured points:
+
+- **`read` is the whole grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio
+  MCP server runs its whole toolchain through broad exec on macOS, so it states no `exec` list"*. Writing
+  one is a profile Box will not load, and `render-grants-the-browser-to-the-mcp-server-that-starts-it`
+  refuses it first.
+- **Putting it in `[agent.filesystem]` changes nothing.** A grant there looks right, resolves, and leaves
+  the browser exactly as blocked — the server's sandbox is not the agent's.
+- **A bare path grants nothing on a machine without Chrome, and Box says nothing.** An absent path in a
+  server's `read` list resolves without a word, so `optional = true` is what keeps the entry honest:
+  measured, an absent `optional` entry is dropped from the resolved table and a present one is kept.
+  `when = "macos"` keeps a Linux run from carrying a macOS path.
+- **The network side needs no table.** A stdio server is gateway-contained by default, so Box sets
+  `HTTPS_PROXY` for it. Chrome is *not* configured from that variable — it reads a proxy from macOS
+  network settings — so the profile asserts the default containment and does not claim more.
+  `merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` fails if a table turns
+  `contain_egress` off, which would give the browser a direct connection with no decision and no record.
+
+A different browser needs a different path in that list. Playwright's own `--browser` and
+`--executable-path` flags are MCP *launch* options, so they are set in your `~/.pi/agent/mcp.json`, not
+here.
 
 ## When Box refuses the profile
 

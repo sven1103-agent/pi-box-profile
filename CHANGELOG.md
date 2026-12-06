@@ -15,6 +15,8 @@ One line per change, and the issue number when one exists.
 - A `read_file` grant for node's OpenSSL configuration, without which a session exits before its first request.
 - MCP servers from the host `mcp.json`, declared by the import and copied to the agent directory pi reads ([#1]).
 - A loopback permit for ports 3100-3199, so a local MCP server can be reached from the box.
+- A read grant for the browser bundle on the MCP server's own table, without which every `browser_*` tool
+  fails on a blocked framework library.
 - Thinking levels above `off`, and the real context windows, by stating them per model in the projection.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.

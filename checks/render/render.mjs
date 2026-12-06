@@ -266,4 +266,58 @@ export const checks = [
       return rows.length + " openssl configurations granted, optional and macOS-only";
     },
   },
+  {
+    id: "render-grants-the-browser-to-the-mcp-server-that-starts-it",
+    title: "The Chrome grant sits in [mcp.playwright.filesystem], which is the only table the server reads",
+    why:
+      "A stdio MCP server runs in its OWN sandbox. [agent.filesystem] grants do not reach it and the startup " +
+      "report does not list its grants, so a browser it starts is permitted by [mcp.<name>.filesystem] or by " +
+      "nothing at all. Measured with Playwright MCP on the host: the server starts and answers, then Chrome " +
+      "aborts before a page opens, because the loader cannot read a framework library inside the bundle - " +
+      "`Library not loaded: .../libaperitif.dylib ... (blocked by sandbox)`. A grant placed in the agent's table " +
+      "therefore looks right and changes nothing.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home });
+      /*
+       * The FORM is what is checked, not the path: a bare folder under read would grant the bundle on a
+       * machine that has no Chrome, and Box does not refuse an absent path - measured, an absent path in a
+       * [mcp.<name>.filesystem] read list resolves without a word. So `optional = true` is the only thing
+       * that keeps the grant honest, and `when = "macos"` keeps a Linux run from carrying it.
+       */
+      const row = /\{\s*path\s*=\s*"([^"]*Google Chrome\.app)"\s*,\s*optional\s*=\s*true\s*,\s*when\s*=\s*"macos"\s*\}/.exec(text);
+      if (row === null) {
+        throw new Error(
+          "the rendered profile carries no optional, macOS-only read entry for the Google Chrome bundle. Either " +
+            "the grant is gone, or it is a bare path - Box does not refuse an absent path, so a bare path would " +
+            "silently grant nothing on a machine without Chrome while reading as a grant.",
+        );
+      }
+      const table = /^\[mcp\.playwright\.filesystem\]\s*$/m.exec(text);
+      if (table === null) {
+        throw new Error("the rendered profile has no [mcp.playwright.filesystem] table, so no server grant exists");
+      }
+      const after = text.slice(table.index);
+      const nextTable = /^\[/m.exec(after.slice(1));
+      const body = nextTable === null ? after : after.slice(0, nextTable.index + 1);
+      if (!/Google Chrome\.app/.test(body)) {
+        throw new Error(
+          "the Chrome grant is not inside [mcp.playwright.filesystem]. The agent's table does not reach an MCP " +
+            "server's sandbox, so a grant there leaves the browser exactly as blocked as no grant at all.",
+        );
+      }
+      /*
+       * `exec` is refused BY NAME on a server table - measured, verbatim: "a stdio MCP server runs its whole
+       * toolchain through broad exec on macOS, so it states no `exec` list; only `[agent.filesystem]` takes
+       * `exec`". Writing one is a profile Box will not load, so it is refused here first.
+       */
+      if (/^exec\s*=/m.test(body)) {
+        throw new Error(
+          "[mcp.playwright.filesystem] holds an `exec` list, which Box refuses by name: a stdio server already " +
+            "runs its toolchain through broad exec. The profile would not load at all.",
+        );
+      }
+      return "Chrome granted to the MCP server's own sandbox, optional and macOS-only, with no exec list";
+    },
+  },
 ];
