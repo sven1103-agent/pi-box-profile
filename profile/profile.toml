@@ -140,8 +140,8 @@ kind = "json"
 optional = true
 # NO `sync = true` here, and it is not an oversight: a row carrying `kind`, `keep`, `set` or
 # `fill` refuses sync - measured, "works only on a row without kind, keep, set, or fill".
-# The copy is therefore taken once; `bin/refresh.sh` rewrites the storage file when the
-# host's settings change.
+# The copy is therefore taken once per box run: re-run `bin/install.sh` after changing the host's
+# settings, and the next run reads the new file.
 #
 # Every key below is one a session's behaviour depends on. `packages` and `extensions` are
 # deliberately ABSENT: they name npm packages and TypeScript files, and the pack's own
@@ -190,6 +190,33 @@ sync = true
 
 [agent.env]
 PI_CODING_AGENT_DIR = "${{ storage.pi }}"
+
+# --- NODE'S OPENSSL CONFIGURATION FILE ------------------------------------------------
+#
+# A Homebrew node at 26.14 opens /opt/homebrew/etc/openssl@4/openssl.cnf when OpenSSL initialises,
+# and pi initialises it before serving any request - so the FIRST thing that fails is not a provider
+# call, it is node exiting 1 with:
+#
+#   node: OpenSSL configuration error:
+#   4062E7F801000000:error:80000001:system library:BIO_new_file:Operation not permitted:
+#       crypto/bio/bss_file.c:73:calling fopen(/opt/homebrew/etc/openssl@4/openssl.cnf, rb)
+#
+# Measured twice: from the box, and locally by pointing OPENSSL_CONF at an unreadable file, which
+# produces the same frame. The box's own report reads `pi exited before responding (code=1)` and
+# never mentions the file, so without this grant the symptom is a mystery.
+#
+# read_file, NOT read: `read` reaches paths under a granted folder, and this file sits in no folder
+# the box may read. read_file grants the file itself.
+#
+# The path is Homebrew's and therefore this machine's. It is `optional = true` so a node built
+# without a configuration file, or one installed by another manager, starts anyway - the grant is
+# then simply dropped. The two layouts a current Homebrew uses are both listed because which one a node
+# opens is a property of how it was built, and Box drops the one that is absent.
+[agent.filesystem]
+read_file = [
+  { path = "/opt/homebrew/etc/openssl@4/openssl.cnf", optional = true, when = "macos" },
+  { path = "/opt/homebrew/etc/openssl@3/openssl.cnf", optional = true, when = "macos" },
+]
 
 # --- ROUTES ---------------------------------------------------------------------------
 #

@@ -12,5 +12,6 @@ One line per change, and the issue number when one exists.
 - The keychain override is `PI_BOX_KEYCHAIN`; the old name is refused rather than ignored.
 - A one-command install that needs no checkout, and a `bootstrap` check kind that runs both installers
   into a throwaway home.
+- A `read_file` grant for node's OpenSSL configuration, without which a session exits before its first request.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.

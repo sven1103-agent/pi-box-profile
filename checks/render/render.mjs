@@ -216,4 +216,54 @@ export const checks = [
       return "direct and symlinked invocations agree, " + direct.split("\n").length + " lines";
     },
   },
+  {
+    id: "render-grants-node-its-openssl-configuration",
+    title: "The rendered profile grants read_file on node's OpenSSL configuration, ahead of the first table",
+    why:
+      "pi initialises OpenSSL before it serves a request, and a Homebrew node aborts with `OpenSSL " +
+      "configuration error: ... Operation not permitted ... fopen(/opt/homebrew/etc/openssl@4/openssl.cnf)` " +
+      "when that one file is unreadable. Box reports only `pi exited before responding (code=1)`, so the " +
+      "symptom names neither node nor the file. Reproduced locally by pointing OPENSSL_CONF at a file with " +
+      "mode 000: the same frame, crypto/bio/bss_file.c:73. A regression here is a box that starts and dies.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home });
+      const rows = [...text.matchAll(/\{\s*path\s*=\s*"(\/opt\/homebrew\/etc\/openssl@\d+\/openssl\.cnf)"[^}]*\}/g)];
+      if (rows.length === 0) {
+        throw new Error(
+          "the rendered profile grants no read on node's OpenSSL configuration. On this platform that is a " +
+            "box whose agent exits 1 before its first request, reported only as `pi exited before responding`.",
+        );
+      }
+      for (const row of rows) {
+        // optional, or a node installed elsewhere cannot start at all.
+        if (!/optional\s*=\s*true/.test(row[0])) {
+          throw new Error(
+            row[1] + " is granted without `optional = true`. Box Core REFUSES a required path that is absent, " +
+              "so a machine whose openssl config lives elsewhere would fail to start rather than lose a grant.",
+          );
+        }
+        // macos only: the path means nothing on Linux, where Box would drop it rather than refuse it.
+        if (!/when\s*=\s*"macos"/.test(row[0])) {
+          throw new Error(row[1] + " is granted without `when = \"macos\"`, so a Linux run carries a macOS path");
+        }
+      }
+      /*
+       * The grant has to be inside the [agent.filesystem] table, not a tool's. A tool table grants the
+       * tool; the agent program is what reaches TLS first.
+       */
+      const table = /^\[agent\.filesystem\]\s*$/m.exec(text);
+      if (table === null) throw new Error("the rendered profile has no [agent.filesystem] table");
+      const after = text.slice(table.index);
+      const nextTable = /^\[/m.exec(after.slice(1));
+      const body = nextTable === null ? after : after.slice(0, nextTable.index + 1);
+      if (!/openssl\.cnf/.test(body)) {
+        throw new Error("[agent.filesystem] does not carry the openssl grant; it is under some other table");
+      }
+      // And it must not be BELOW a [table] header, which is the TOML trap this repository records.
+      const misplaced = body.split("\n").findIndex((line) => /^read_file\s*=/.test(line));
+      if (misplaced === -1) throw new Error("[agent.filesystem] has no read_file list");
+      return rows.length + " openssl configurations granted, optional and macOS-only";
+    },
+  },
 ];

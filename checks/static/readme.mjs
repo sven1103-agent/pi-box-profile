@@ -489,4 +489,43 @@ export const checks = [
       return "line " + (command + 1) + ", before any section heading";
     },
   },
+  {
+    id: "no-document-references-a-script-that-is-not-there",
+    title: "Every bin/ path named in a comment or a doc exists in the repository",
+    why:
+      "profile.toml told a reader to run `bin/refresh.sh` to refresh the copied settings file. There is no " +
+      "such script, and there never was - so the one instruction for a task the profile makes necessary " +
+      "ended at a missing file. A comment is documentation, and documentation that names a path is a promise " +
+      "about the tree.",
+    kind: "static",
+    run({ root }) {
+      const files = [
+        "profile/profile.toml",
+        "profile/policy.dw",
+        "README.md",
+        "CONTRIBUTING.md",
+        "docs/TRAPS.md",
+        ...readdirSync(join(root, "docs", "decisions")).map((name) => join("docs", "decisions", name)),
+      ];
+      const missing = [];
+      for (const file of files) {
+        let text;
+        try {
+          text = readFileSync(join(root, file), "utf8");
+        } catch {
+          continue;
+        }
+        for (const found of text.matchAll(/`?(bin\/[a-zA-Z0-9._-]+\.(?:sh|mjs))`?/g)) {
+          if (!existsSync(join(root, found[1]))) missing.push(file + " names " + found[1]);
+        }
+      }
+      if (missing.length > 0) {
+        throw new Error(
+          missing.join("; ") + ". A comment that names a path is read as an instruction, so a path that is " +
+            "not there is a task with no way to do it.",
+        );
+      }
+      return files.length + " files, every bin/ path they name exists";
+    },
+  },
 ];

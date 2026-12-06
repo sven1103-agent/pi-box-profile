@@ -55,12 +55,35 @@ export const checks = [
     kind: "static",
     run({ root }) {
       const text = readFileSync(join(root, "profile", "profile.toml"), "utf8");
-      // The two exceptions are real and each is stated in the file: /dev/null is a device every
-      // POSIX machine has, and /Library/Keychains is the System keychain, which is not under a home.
+      /*
+       * Two exceptions are about paths that exist on every machine: /dev/null is a device, and
+       * /Library/Keychains is the System keychain, which is not under a home.
+       *
+       * The third is narrower and needed more care. A Homebrew node at 26.14 reads
+       * /opt/homebrew/etc/openssl@<major>/openssl.cnf at OpenSSL init, and pi has exited 1 on it
+       * before it ever serves a request. There is no placeholder for "where node's build put its
+       * openssl config": it is a property of the keg, not of a home. So the path is literal and the
+       * exemption is limited to an `optional = true` entry under read_file - a FORM, not a string
+       * match, because the grant that made this necessary is safe for exactly one reason: Box drops
+       * it on a machine where the file is absent, and it grants one read of a configuration file
+       * rather than a folder.
+       */
+      const isOptionalReadFileEntry = (line) =>
+        /read_file\s*=/.test(line) === false &&
+        /\{\s*path\s*=\s*"\/opt\/homebrew\/etc\/openssl@\d+\/openssl\.cnf"\s*,\s*optional\s*=\s*true\s*,\s*when\s*=\s*"macos"\s*\}/.test(line);
+      const inReadFileList = (lines, index) => {
+        for (let up = index; up >= 0; up -= 1) {
+          if (/^read_file\s*=\s*\[/.test(lines[up])) return true;
+          if (/^\w/.test(lines[up]) || /^\[/.test(lines[up])) return false;
+        }
+        return false;
+      };
       const allowed = new Set(["/dev/null", "/Library/Keychains"]);
       const offenders = [];
-      for (const raw of text.split("\n")) {
+      const lines = text.split("\n");
+      for (const [index, raw] of lines.entries()) {
         const line = raw.replace(/#.*$/, "");
+        if (isOptionalReadFileEntry(line) && inReadFileList(lines, index)) continue;
         for (const match of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
           const value = match[1];
           if (!/^\/(Users|home|opt|usr\/local|private)\b/.test(value)) continue;

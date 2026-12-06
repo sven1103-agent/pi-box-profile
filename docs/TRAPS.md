@@ -317,3 +317,49 @@ accumulated, each a full copy of the repository, and nothing failed at any point
 
 **Consequence.** A bootstrapper that hands off with `exec` must remove its download before doing so, and
 carry the exit code explicitly. `install-leaves-no-download-behind` counts the folders.
+
+---
+
+## 18. The agent gets no Homebrew layout reads, and OpenSSL needs one
+
+**Measured** in the merged profile (`box profile show <name> --full`):
+
+```
+[agent.filesystem]
+read = ["<workspace>", "/opt/homebrew/Cellar/node/26.14.0_1/bin/node", "<pi root>", "<pack>", ...]
+       ^ no /opt/homebrew/etc/openssl@4
+
+[tool.node.filesystem]
+read = [..., "/opt/homebrew/Cellar/openssl@4/4.1.1", "/opt/homebrew/etc/openssl@4", ...]
+[tool.pi.filesystem]
+read = [..., "/opt/homebrew/Cellar/openssl@4/4.1.1", "/opt/homebrew/etc/openssl@4", ...]
+```
+
+`installation = ["homebrew"]` on the node pack adds runtime reads to **tools**. The agent program does
+not get them, because pi *is* the agent rather than a tool. So a box whose agent is node — which is
+every pi session — starts with no read on the OpenSSL configuration file that node opens at init:
+
+```
+pi exited before responding (code=1, signal=-)
+/opt/homebrew/Cellar/node/26.14.0_1/bin/node: OpenSSL configuration error:
+4062E7F801000000:error:80000001:system library:BIO_new_file:Operation not permitted:
+    crypto/bio/bss_file.c:73:calling fopen(/opt/homebrew/etc/openssl@4/openssl.cnf, rb)
+```
+
+Reproduced locally without a box by pointing `OPENSSL_CONF` at a file with mode 000: same message, same
+`crypto/bio/bss_file.c:73`. That is what identifies it as the config read and not a certificate problem.
+
+**Consequence.** The profile needs an explicit grant, and `read` is the wrong one — it reaches paths under
+a granted **folder**, and this file is in no folder the agent may read. `read_file` grants the file:
+
+```toml
+[agent.filesystem]
+read_file = [
+  { path = "/opt/homebrew/etc/openssl@4/openssl.cnf", optional = true, when = "macos" },
+]
+```
+
+`optional = true` because a node installed by another manager, or built without a config file, would
+otherwise have Box REFUSE the required path and fail the run. `when = "macos"` because the path is
+meaningless on Linux. `render-grants-node-its-openssl-configuration` fails if any of the three is dropped,
+and `no-absolute-host-paths` permits the literal path only in that exact entry form.
