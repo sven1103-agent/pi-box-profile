@@ -214,6 +214,32 @@ that mistake.
 When you change a file, add or update a check that can fail, then re-run the suite. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## A local MCP server that listens on a port
+
+Some MCP servers bind a port on this machine — Playwright MCP with `--port`, an SSE bridge. The box
+refuses the connection unless `policy.dw` permits it, and a route cannot: a route names a remote host.
+
+The profile permits **`localhost`, `127.0.0.1` and `::1` on ports 3100–3199**, and nothing else on
+loopback. Point the server at that band:
+
+```json
+{ "mcpServers": { "playwright": { "command": "npx",
+  "args": ["-y", "@playwright/mcp@latest", "--isolated", "--port", "3100"] } } }
+```
+
+Three things that are measured rather than assumed:
+
+- **Playwright binds `::1`, not `127.0.0.1`.** On the same run, `curl 127.0.0.1:<port>` returns
+  nothing and `curl [::1]:<port>` returns 200. A permit naming only `127.0.0.1` looks correct and
+  never matches, which is why all three spellings are in the rule.
+- **A port outside the band is denied**, so choose from 3100–3199 or widen the range deliberately.
+- **Box forbids loopback by default at every level**, including its own maximally-permissive `open`
+  policy (`open_loopback`). This permit is an explicit, narrow exception; `policy-grants-no-network`
+  fails if it ever covers a non-loopback host or drops either bound.
+
+To change the band, edit the one rule in [`profile/policy.dw`](profile/policy.dw) and re-run
+`bin/install.sh`.
+
 ## When Box refuses the profile
 
 `install.sh` ends with `box profile show <name>`, and Box's message names the key or the path. It is

@@ -27,3 +27,29 @@ when { context.input.path == "/dev/null" };
 // generates the connect and request permits for each route itself. A hand-written
 // net:connect permit here would be a second, ungoverned way to reach a host - which is why
 // checks/static/no-network-permits.mjs refuses one.
+
+// --- LOOPBACK FOR AN MCP SERVER THAT LISTENS ON A PORT --------------------------------
+//
+// An MCP server started with `--port` (Playwright MCP, an SSE or IDE bridge) binds a port on
+// this machine and the agent connects back to it. Every connection leaves the box through the
+// egress gateway, so it is a `net:connect` that no route covers - a route names a remote host.
+//
+// Measured, on this machine:
+//   - Playwright MCP binds [::1] and NOT 127.0.0.1. `curl 127.0.0.1:<port>` gives 000 and
+//     `curl [::1]:<port>` gives 200 on the same run, so a permit naming only 127.0.0.1 would
+//     look right and never match. The host arrives as `localhost` from a client config, so all
+//     three spellings have to be allowed.
+//   - Box's own `open` policy still FORBIDS loopback (`open_loopback`), so this is not a gap it
+//     fills casually: loopback is refused by default at every level of permissiveness.
+//
+// The range is 3100-3199. It is a band, not a single port, because a client that starts the
+// server itself picks the port and a second session must not collide with the first.
+//
+// No process may LISTEN there. This permits outbound connect only; Box generates no ingress
+// control, and `[[agent.ingress]]` is for reaching INTO the box, which this is not.
+@id("loopback_mcp_range")
+permit (principal, action == Box::Action::"net:connect", resource)
+when {
+  (context.input.host == "localhost" || context.input.host == "127.0.0.1" || context.input.host == "::1") &&
+  context.input.port >= 3100 && context.input.port <= 3199
+};

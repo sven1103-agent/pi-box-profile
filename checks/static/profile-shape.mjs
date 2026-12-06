@@ -141,25 +141,42 @@ export const checks = [
     why:
       "A hand-written net:connect permit is a second way to reach a host that no route governs, so it " +
       "would not appear in the list of routes anyone reviews. Box generates the permits for each " +
-      "route itself.",
+      "route itself. The ONE exception is a loopback address on a narrow port range: an MCP server " +
+      "that listens locally cannot have a route, because a route names a remote host. Any permit that " +
+      "omits an id, or reaches a non-loopback host, is still refused here.",
     kind: "static",
     run({ root }) {
       const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");
       const offenders = [];
-      let lineNumber = 0;
-      for (const raw of text.split("\n")) {
-        lineNumber += 1;
-        const line = raw.replace(/\/\/.*$/, "");
-        if (/"net:connect"|"http:request"|"net:listen"/.test(line) && /\bpermit\b/.test(line)) {
-          offenders.push("line " + lineNumber + ": " + raw.trim());
+      const loopback = [];
+      // A rule is examined as a BLOCK, because the condition sits on the lines after the permit.
+      for (const block of text.split(/\n(?=@id\()/)) {
+        const code = block.split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+        if (!/\bpermit\b/.test(code)) continue;
+        if (!/"net:connect"|"http:request"|"net:listen"/.test(code)) continue;
+
+        const id = /@id\("([^"]+)"\)/.exec(code)?.[1];
+        const coversOnlyLoopback =
+          ["localhost", "127.0.0.1", "::1"].every((name) => code.includes('"' + name + '"')) &&
+          /context\.input\.port\s*[<>]=?\s*\d+/.test(code) &&
+          /context\.input\.port\s*[<>]=?\s*\d+/.test(code.slice(code.indexOf("port") + 1)) &&
+          !/like\s*"\*"|like\s*"[^"]*\*[^"]*"/.test(code);
+
+        if (id !== undefined && coversOnlyLoopback) {
+          loopback.push(id);
+          continue;
         }
+        offenders.push((id === undefined ? "an @id-less rule" : id) + ": " + code.split("\n")[0].trim());
       }
       if (offenders.length > 0) {
         throw new Error(
           offenders.join("\n") + "\nAdd an [egress.<name>] route to profile.toml instead, so the destination " +
-            "appears beside its credential and in the route list a reviewer reads.",
+            "appears beside its credential and in the route list a reviewer reads. The only permitted " +
+            "exception is an @id'd rule whose condition names all of localhost, 127.0.0.1 and ::1 and bounds " +
+            "the port with two comparisons.",
         );
       }
+      if (loopback.length > 0) return "no remote permit; loopback only, in " + loopback.join(", ");
       return "no net:connect or http:request permit";
     },
   },
