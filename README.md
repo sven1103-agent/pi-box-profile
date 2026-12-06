@@ -283,15 +283,19 @@ When you change a file, add or update a check that can fail, then re-run the sui
 A session can commit, push and use `gh`. Three pieces make that work, and the first was broken in a
 way nothing reported.
 
-**Identity.** `bin/render.mjs` reads your own `git config --global user.name` and `user.email` and
-writes them into `[tool.git.env]` as the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables, overriding
-the pack's `Box Workload <workload@example.invalid>` fallback. Before this, every boxed commit was
-authored by that fallback and nothing reported it — a missing identity is not an error to git.
+**Identity.** The renderer reads your own `git config --global user.name` and `user.email` and puts them
+on the git tool's command line as `-c user.name=…`. Three other routes were measured and each failed for
+a different reason, which is worth recording because all three look right:
 
-It travels in the environment rather than a copied config file because a file needs the git *tool* to
-hold a read grant on the run's storage, and on a fresh box that folder does not exist when grants are
-resolved: Box drops the grant and git reads nothing. A machine with no `user.name` renders the pack's
-fallback rather than an empty author, which git would refuse.
+| Route | Why it fails |
+| --- | --- |
+| a copied config file + a read grant on the run's storage | Box resolves grants at startup and drops one whose path is absent — and on a **fresh** run the storage folder is created later |
+| `[tool.<name>.storage]` | documented for a tool table's full form, but the CLI drops it from a profile |
+| `[tool.git.env] GIT_AUTHOR_*` | reaches `box.toml`, and `git var GIT_AUTHOR_IDENT` still exits 128 in a session |
+
+`-c` is read from git's own argv, so it needs no path to exist and no variable to survive delivery. The
+cost: a **profile-supplied command gets no generated spawn permit**, so `policy.dw` carries `spawn_git`
+by hand, rendered with the resolved path. Drop that rule and `git` does not start.
 
 **Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
 considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`

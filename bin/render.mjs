@@ -19,7 +19,7 @@
  *
  * ## Three placeholders, and refusing to guess
  *
- * `@@NAME@@`, `@@MODEL_LINE@@`, `@@PROJECTION@@`, `@@GIT_IDENTITY@@`. A template with an unfilled placeholder
+ * `@@NAME@@`, `@@MODEL_LINE@@`, `@@PROJECTION@@`, `@@GIT_NAME@@` and `@@GIT_EMAIL@@`. A template with an unfilled placeholder
  * left in it is a Box profile naming a literal path called `@@PROJECTION@@`, which Box
  * accepts and then copies nothing from. So every placeholder is checked after rendering, and
  * an unknown one is refused by name.
@@ -31,7 +31,7 @@
  *   node bin/render.mjs --projection DIR    a different projection directory
  */
 import { execFileSync } from "node:child_process";
-import { realpathSync, readFileSync } from "node:fs";
+import { realpathSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,7 +81,23 @@ function modelLine(model) {
  * renders the pack's own fallback rather than an empty string, because an empty author is a refused
  * commit rather than a wrong one.
  */
-export function gitIdentityLines(env = process.env) {
+/**
+ * The operator's git identity, read from their own global git config.
+ *
+ * The identity goes into `[tool.git] command` as `-c user.name=...`, because every other route needs
+ * something to exist first: a copied config file needs a grant on a storage folder that does not exist
+ * on a fresh run, a tool's own storage is dropped from a profile, and `[tool.git.env]` did not reach the
+ * tool. `-c` is read from git's own argv.
+ *
+ * The values are read here rather than written into the template: a hardcoded name would ship one
+ * person's identity to everyone who copies this repository. An empty one is refused by git, so a
+ * machine with no `user.name` falls back to the pack's own values - a wrong author, which is what
+ * this whole exercise was fixing, but better than a repository nobody can commit to.
+ *
+ * `git config --global` is asked with `GIT_CONFIG_NOSYSTEM=1`, so it reads the operator's config and
+ * nothing else.
+ */
+export function gitIdentity(env = process.env) {
   const ask = (key) => {
     try {
       return execFileSync("git", ["config", "--global", key], {
@@ -94,17 +110,41 @@ export function gitIdentityLines(env = process.env) {
       return "";
     }
   };
-  const name = ask("user.name") || "Box Workload";
-  const email = ask("user.email") || "workload@example.invalid";
-  // Quoted TOML strings, so a quote or a backslash in either value has to be escaped or it breaks the
-  // file. git accepts any UTF-8 in these, so escaping is the only safe assumption.
-  const quoted = (value) => JSON.stringify(value);
-  return [
-    'GIT_AUTHOR_NAME = ' + quoted(name),
-    'GIT_AUTHOR_EMAIL = ' + quoted(email),
-    'GIT_COMMITTER_NAME = ' + quoted(name),
-    'GIT_COMMITTER_EMAIL = ' + quoted(email),
-  ].join("\n");
+  return {
+    name: ask("user.name") || "Box Workload",
+    email: ask("user.email") || "workload@example.invalid",
+    /*
+     * The git PROGRAM, resolved here for the same reason: a template holding /opt/homebrew/bin/git would
+     * ship one machine's prefix, and `no-absolute-host-paths` refuses it. @box/git resolves the same
+     * program from PATH, so this follows the same order - the operator's PATH, first match wins.
+     */
+    program: which("git", env) ?? "/usr/bin/git",
+  };
+}
+
+/** The first `git` on PATH, resolved to a real path, or undefined. */
+function which(program, env) {
+  for (const dir of String(env.PATH ?? "/usr/bin:/bin").split(":")) {
+    if (dir === "") continue;
+    const candidate = join(dir, program);
+    try {
+      if (statSync(candidate).isFile()) return realpathSync(candidate);
+    } catch {
+      /* the next one */
+    }
+  }
+  return undefined;
+}
+
+/** A git identity value as one TOML string element, refused if it would break the array. */
+function identityValue(value, what) {
+  if (/["\\\n]/.test(value)) {
+    throw new Error(
+      "refusing the git " + what + " " + JSON.stringify(value) + ": it holds a quote, backslash or newline, " +
+        "and becomes a quoted TOML string inside [tool.git] command",
+    );
+  }
+  return value;
 }
 
 /** The routes file, as text, or an empty string when the projection carries none. */
@@ -117,6 +157,23 @@ function routes() {
   }
 }
 
+/**
+ * The policy file, with the same substitutions as the profile.
+ *
+ * `policy.dw` carries one zealous thing: the `shell:spawn` rule for a tool whose command the profile
+ * overrides. Box generates that rule only for a command a PACK supplies, so a profile that changes git's
+ * command to carry `-c user.name=...` has to write the permit itself - and the permit must name the path
+ * Box resolved, which is a property of the machine. Hence the substitution rather than a literal.
+ */
+export function renderPolicy(options = {}) {
+  const identity = gitIdentity(options.env);
+  const template = readFileSync(join(ROOT, "profile", "policy.dw"), "utf8");
+  const rendered = template.split("@@GIT_PROGRAM@@").join(identityValue(identity.program, "program"));
+  const leftover = /@@[A-Z_]+@@/.exec(rendered);
+  if (leftover !== null) throw new Error("unfilled placeholder " + leftover[0] + " in the rendered policy");
+  return rendered;
+}
+
 export function renderProfile(options = {}) {
   const name = options.name ?? PROFILE_NAME;
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
@@ -127,12 +184,15 @@ export function renderProfile(options = {}) {
   }
   const dir = resolve(options.projection ?? projectionDir(options.home));
   const model = "model" in options ? options.model : DEFAULT_MODEL;
+  const identity = gitIdentity();
 
   const template = readFileSync(join(ROOT, "profile", "profile.toml"), "utf8");
   const rendered = template
     .replace("@@NAME@@", name)
     .replace("@@MODEL_LINE@@", modelLine(model))
-    .replace("@@GIT_IDENTITY@@", gitIdentityLines())
+    .replaceAll("@@GIT_PROGRAM@@", identityValue(identity.program, "program"))
+    .replaceAll("@@GIT_NAME@@", identityValue(identity.name, "user.name"))
+    .replaceAll("@@GIT_EMAIL@@", identityValue(identity.email, "user.email"))
     .replaceAll("@@PROJECTION@@", dir);
 
   // A placeholder left in the output is a literal path Box will accept and copy nothing from.

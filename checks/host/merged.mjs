@@ -300,48 +300,53 @@ export const checks = [
   },
   {
     id: "merged-git-identity-is-the-operators-not-the-packs-fallback",
-    title: "The git tool's environment carries the operator's identity, not Box Workload <workload@example.invalid>",
+    title: "The git tool's command carries the operator's identity, and a permit admits that exact program",
     why:
-      "A boxed commit was authored `Box Workload <workload@example.invalid>` for months and nothing reported " +
-      "it, because a missing git identity is not an error - the commit succeeds under the wrong author. The " +
-      "first fix copied a config file, which needs the git TOOL to hold a read grant on the run's storage; on " +
-      "a fresh box that folder does not exist yet, Box drops the grant (`dropped ... from tool git: not on " +
-      "this host`) and git then reads no config at all. The identity therefore travels in [tool.git.env], " +
-      "which needs no path to exist and overrides the pack's own four values.",
+      "A boxed commit was authored `Box Workload <workload@example.invalid>` and nothing reported it, because " +
+      "a missing identity is not an error. Three delivery routes were measured and each failed for a " +
+      "different reason: a copied config needs a grant on a storage folder that does not exist on a fresh " +
+      "run (Box drops it), a tool's own storage is dropped from a profile by the CLI, and `[tool.git.env]` " +
+      "did not reach the tool - `git var GIT_AUTHOR_IDENT` exited 128 in a session. So the identity travels " +
+      "as `-c user.name=...` on the tool's command, which git reads from its own argv. The cost is that a " +
+      "profile-supplied command gets NO generated spawn permit, so one has to exist in policy.dw, pinned to " +
+      "the same resolved path - without it git does not start at all.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
       const data = resolved(context);
       if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
 
-      const env = data.box_toml?.tool?.git?.env ?? {};
-      const keys = [
-        ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"],
-        ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"],
-      ];
+      const git = data.box_toml?.tool?.git ?? {};
+      const command = git.command ?? [];
+      const joined = command.join(" ");
       const offenders = [];
-      for (const [author, committer] of keys) {
-        const value = env[author];
-        if (value === undefined || String(value).trim() === "") {
-          offenders.push("[tool.git.env] sets no " + author + ". git falls back to the pack's `Box Workload`, which is a valid commit by the wrong author.");
-          continue;
-        }
-        if (/^Box Workload$/.test(String(value)) || /@example\.invalid$/.test(String(value))) {
+
+      const name = /user\.name=([^\s"']+)/.exec(joined)?.[1];
+      const email = /user\.email=([^\s"']+)/.exec(joined)?.[1];
+      if (name === undefined || name === "") {
+        offenders.push("[tool.git] command carries no `-c user.name=`, so a commit falls back to the pack's author");
+      } else if (/^Box\s*Workload$/i.test(name) || /@example\.invalid$/.test(email ?? "")) {
+        offenders.push(
+          "the git identity is the pack's placeholder (" + name + " <" + (email ?? "?") + ">). bin/render.mjs reads " +
+            "the operator's git config --global; an unset value there means no [user] section on the host.",
+        );
+      }
+
+      const program = command[0];
+      if (typeof program !== "string") {
+        offenders.push("[tool.git] command names no program");
+      } else {
+        const policy = String(data.policy ?? data.box_toml?.policy ?? "");
+        if (!policy.includes('context.input.program_path == "' + program + '"')) {
           offenders.push(
-            "[tool.git.env] " + author + " is " + JSON.stringify(value) + ", the pack's placeholder. The renderer " +
-              "reads the operator's own `git config --global`; an unset value there means ~/.agent/gitconfig or " +
-              "the global config has no [user] section.",
-          );
-        }
-        if (env[committer] !== value) {
-          offenders.push(
-            author + " and " + committer + " differ (" + JSON.stringify(value) + " vs " + JSON.stringify(env[committer]) + "), so " +
-              "the author and the committer on one commit disagree",
+            "[tool.git] command starts " + program + " and no shell:spawn rule pins that path. A profile-supplied " +
+              "command gets no generated permit, so `git` does not start and the failure reads as a broken install.",
           );
         }
       }
+
       if (offenders.length > 0) throw new Error(offenders.join("\n"));
-      return "git identity: " + env.GIT_AUTHOR_NAME + " <" + env.GIT_AUTHOR_EMAIL + ">";
+      return "git carries " + name + " <" + email + ">, and its permit names " + program;
     },
   },
   {

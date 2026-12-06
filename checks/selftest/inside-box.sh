@@ -73,17 +73,14 @@ esac
 # <workload@example.invalid>`, which is a valid commit by a wrong author.
 # The author a commit will actually carry, asked of GIT ITSELF.
 #
-# Reading `$GIT_AUTHOR_NAME` here was wrong: it lives in the GIT TOOL's environment and this script runs
-# in the AGENT's, so that reported `unset` on a working profile. Only the program that makes the commit
-# can say what the commit will carry.
+# Reading `$GIT_AUTHOR_NAME` here is wrong twice over: the variable lives in the GIT TOOL's environment
+# and this script runs in the AGENT's, and even a shell that inherits the tool's table is a third
+# environment. Only the program that makes the commit can say what the commit will carry.
 #
-# And the ANSWER is not always one clean line. With no identity git prints a multi-line refusal
-# ("Author identity unknown" and a paragraph of advice) rather than exiting quietly, so the output is
-# reported verbatim on failure: a matcher that looks for `<...>` throws away the one fact a reader
-# needs, and an earlier version then described the result as "returned ''", which was simply false.
+# When it cannot, git exits 128 and writes its refusal to STDERR, which the box shell does not always
+# forward - so the first version of this line printed "Its own words:" and then nothing at all. The
+# fallback is therefore git's exit code, which is unambiguous: 128 is "I ran and refused".
 identity=$(via_shell 'git var GIT_AUTHOR_IDENT')
-# Captured separately and immediately: `via_shell` is a function, so `$?` after the assignment is
-# its status, which is the Shell's - not git's.
 status=$?
 case $identity in
     *'<'*'>'*)
@@ -93,7 +90,9 @@ case $identity in
         fail "git identity: a commit would be authored by the pack's 'Box Workload <workload@example.invalid>'. bin/render.mjs reads the operator's git config --global; an unset value there means no [user] section on the host."
         ;;
     *)
-        fail "git identity: git will not author a commit (exit $status). Its own words: $(printf '%s' "$identity" | head -3 | tr '\n' ' ')"
+        detail=$(printf '%s' "$identity" | head -3 | tr '\n' ' ')
+        [ -n "$detail" ] || detail="git printed nothing"
+        fail "git identity: git will not author a commit (exit $status; $detail). The [tool.git.env] identity did not reach the tool, or git cannot read it - check [tool.git.env] in the profile."
         ;;
 esac
 

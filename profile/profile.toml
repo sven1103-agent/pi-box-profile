@@ -121,31 +121,34 @@ deny_write = [
 # and sets PI_CODING_AGENT_DIR there. A grant on that folder would hand the agent the host's
 # auth.json, and Box refuses it anyway: a storage source may not lie in a write grant.
 
-# git's identity is set through the TOOL's environment, and that choice is worth explaining because the
-# two obvious alternatives both fail.
+# git's identity rides on the tool's COMMAND LINE, and nothing less survives every layer.
 #
-# A copied config file needs the git tool to have a read grant on wherever it landed. That is a grant on
-# a path inside the run's storage, and on a FRESH box the folder does not exist yet when Box resolves
-# grants - so Box drops it (`dropped ... from <path> from tool git: not on this host`) and git then
-# reports no global config at all. Measured twice, once on a box that had run before (where it worked)
-# and once fresh (where it did not), which is the shape of a defect that only an operator's first run
-# meets.
+# What was tried first, and why each failed:
 #
-# A tool's own storage would be the natural home and is not available: `[tool.<name>.storage]` is
-# documented for a tool table's full form, but the CLI drops it from a profile, so nothing creates
-# `.../tool/git/config/` and the copy row's target never materialises.
+#   1. A config file copied into the run's storage, with the git tool granted a read on it. Box resolves
+#      grants at start-up and DROPS one whose path is absent on the host - and on a FRESH run the storage
+#      folder is created later in the same start-up. Measured: `dropped ... from tool git: not on this
+#      host`, and git then read no config at all.
+#   2. A tool's own storage, `[tool.<name>.storage]`. Documented for a tool table's full form, and the
+#      CLI drops it from a profile - so nothing created the folder and the copy row never landed.
+#   3. The four `GIT_AUTHOR_*` variables in `[tool.git.env]`. They reach the resolved `box.toml` and the
+#      git tool still would not author a commit: measured in a session, `git var GIT_AUTHOR_IDENT`
+#      exiting 128. Whatever the delivery does, it is not something this profile can rely on.
 #
-# The environment has neither problem. A later [tool.git.env] wins over the pack's values - the pack
-# sets the same four variables to `Box Workload <workload@example.invalid>` - and it needs no path to
-# exist at start-up. [tool.git.env] takes literal values, so the identity is written out rather than
-# derived; that is the cost, and it is why checks/host/merged.mjs asserts the four names are not the
-# pack's fallback.
+# `-c user.name=...` is read by git from its own argv, so it needs no environment delivery, no path to
+# exist, and no file to be read. It is the one route with no moving parts.
 #
-# `GIT_CONFIG_GLOBAL = "/dev/null"` rather than a file: with the four variables set, git needs no config
-# file, and pointing it at /dev/null keeps the host's own ~/.gitconfig out of the box - the pack already
-# sets GIT_CONFIG_NOSYSTEM for the same reason.
+# THE COST IS AN EXPLICIT PERMIT. A `[tool.<name>] command` in a profile gets no generated
+# `shell:spawn` rule - Box's docs say so - so `policy.dw` carries `spawn_git` by hand, pinned to the
+# resolved program path. Drop that rule and git stops starting, which reads as a broken install.
+[tool.git]
+command = [
+    "@@GIT_PROGRAM@@",
+    "-c", "user.name=@@GIT_NAME@@",
+    "-c", "user.email=@@GIT_EMAIL@@",
+]
+
 [tool.git.env]
-@@GIT_IDENTITY@@
 GIT_CONFIG_GLOBAL = "/dev/null"
 GIT_CONFIG_SYSTEM = "/dev/null"
 

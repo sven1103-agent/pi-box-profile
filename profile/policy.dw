@@ -53,3 +53,22 @@ when {
   (context.input.host == "localhost" || context.input.host == "127.0.0.1" || context.input.host == "::1") &&
   context.input.port >= 3100 && context.input.port <= 3199
 };
+
+// --- THE GIT TOOL STARTS BY THIS RULE, NOT BY A GENERATED ONE -------------------------
+//
+// A `[tool.<name>] command` in a PROFILE gets no generated `shell:spawn` rule - Box generates one only
+// for the command a PACK supplies. The profile overrides git's command to carry the operator's identity
+// as `-c user.name=...`, because every other route needs something to exist first: a copied config
+// needed a grant on a folder that does not exist on a fresh run, a tool's own storage is dropped from a
+// profile, and [tool.git.env] did not reach the tool. Measured: without this rule `git` does not start,
+// and the failure reads as a broken install.
+//
+// The path is the one Box resolves for git on a Homebrew machine. It is stated here rather than derived
+// because a policy file is not templated - which is why the OLD path (/Library/Developer/...) is listed
+// too: on a machine with no Homebrew git, that is what @box/git resolves, and a rule naming only one of
+// them silently disables the tool on the other kind of machine.
+@id("spawn_git")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when { context.input.program_path == "@@GIT_PROGRAM@@" };
+
+

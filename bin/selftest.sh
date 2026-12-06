@@ -97,7 +97,7 @@ mkdir -p "$BASE" "$(dirname "$RUNNER")"
 cp "$SELFTEST" "$RUNNER"
 chmod +x "$RUNNER"
 printf '%s\n' "$profile" > "$BASE/profile.toml"
-cp "$REPO/profile/policy.dw" "$BASE/policy.dw"
+node "$REPO/bin/render-policy.mjs" > "$BASE/policy.dw"
 
 # Box refuses a profile that does not resolve, and it is cheaper to hear that here than from a run.
 if ! box profile show "$NAME" >/tmp/pi-box-profile-selftest-show.txt 2>&1; then
