@@ -30,6 +30,7 @@ One line per change, and the issue number when one exists.
   sends a real token to github.com instead of the wrapper.
 - `bin/selftest.sh` runs git, gh and a real GitHub round trip inside a throwaway box, so a session is no
   longer the first place a broken credential is discovered.
+- `bin/selftest-remote.sh` runs that self-test with no checkout, which the first instruction assumed.
 - Thinking levels above `off`, and the real context windows, by stating them per model in the projection.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.

@@ -277,6 +277,42 @@ export const checks = [
  */
 const selftestChecks = [
   {
+    id: "selftest-profile-can-actually-execute-its-command",
+    title: "The throwaway profile grants exec on /bin/bash, and names a real binary rather than /bin/sh",
+    why:
+      "A command the agent's sandbox cannot exec starts and dies, and resolving cleanly proves nothing: " +
+      "measured from a real self-test run, `command = [\"/bin/sh\", ...]` produced `Error opening " +
+      "/private/var/select/sh: Operation not permitted` because /bin/sh is a two-level shim that execs " +
+      "/bin/bash through that path. Naming /bin/bash then failed with `Failed to exec /bin/bash as variant " +
+      "for /bin/sh`, because the pack grants exec on node alone, so the agent's sandbox reaches no shell at " +
+      "all. Both halves are the difference between a self-test that reports and one that dies.",
+    kind: "static",
+    run({ root }) {
+      const script = readFileSync(join(root, "bin", "render-to-selftest.py"), "utf8");
+      if (!/command = \["\/bin\/bash"/.test(script)) {
+        throw new Error(
+          "the throwaway profile does not name /bin/bash. /bin/sh on macOS is a shim Box cannot follow, and " +
+            "the self-test then dies before its first line.",
+        );
+      }
+      if (!/exec = \["\/bin\/bash"\]/.test(script)) {
+        throw new Error(
+          "the throwaway profile grants no exec on /bin/bash, so the agent's sandbox starts the command and " +
+            "immediately fails to execute it. The pack grants exec on node alone.",
+        );
+      }
+      // Merged, not appended: a second [agent.filesystem] header is a TOML parse error, not an addition.
+      if (!/MARKER|read_file = \[/.test(script)) {
+        throw new Error(
+          "the exec grant is not merged into the existing [agent.filesystem] table. A second table of the " +
+            "same name makes the whole profile unparseable.",
+        );
+      }
+      return "self-test profile names /bin/bash and grants exec on it";
+    },
+  },
+
+  {
     id: "selftest-asserts-the-variables-the-profile-provisions",
     title: "The self-test checks GH_TOKEN and GIT_GITHUB, the names the routes actually provision",
     why:

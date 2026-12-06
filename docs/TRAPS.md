@@ -719,3 +719,31 @@ box: error: `/.../checks/selftest/inside-box.sh` lies under the write grant `[ag
 Box is right: the project is the agent's write grant, so a command inside it is a command the workload
 can swap between the integrity check and the launch. The copy lives in
 `~/.local/share/pi-box-profile/`, for the same reason the keychain reader lives in `~/.local/bin`.
+
+---
+
+## 30. `/bin/sh` cannot be the agent command, in two separate ways
+
+A self-test that names `/bin/sh` as the box's agent command dies before its first line, and both
+reasons are invisible from the profile resolving cleanly:
+
+```console
+Error opening /private/var/select/sh: Operation not permitted
+Failed to exec /bin/bash as variant for /bin/sh (1: Operation not permitted).
+```
+
+1. **`/bin/sh` is a two-level shim.** It execs `/bin/bash` through `/private/var/select/sh`. Box
+   follows the first link and fails on the second.
+2. **Naming `/bin/bash` is not enough either.** The pack grants `exec` on node alone, so the agent's
+   sandbox reaches no shell at all. `command = ["/bin/bash", ...]` resolves, validates, and dies.
+
+Both are needed: `command = ["/bin/bash", ...]` **and** `/bin/bash` merged into the existing
+`[agent.filesystem] exec` list. Merged, not appended — a second `[agent.filesystem]` header is a TOML
+parse error rather than an addition.
+
+This is also why a pi session's shell is `BOX_SHELL_PATH`: `@box/pi` says the box cannot run
+`/bin/bash` directly, so pi's bash tool is routed through the pack's own alias. The self-test needs no
+shell features, so a real binary plus a grant is enough.
+
+`selftest-profile-can-actually-execute-its-command` fails if either half is dropped. Both halves were
+found by running the self-test, not by reading it.

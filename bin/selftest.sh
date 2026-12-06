@@ -81,26 +81,10 @@ fi
 # routes or credential is restated here and nothing can drift from what a session gets.
 rendered=$(node "$REPO/bin/render.mjs" --name "$NAME" --projection "$PROJECTION")
 
-# Python rather than sed: appending to TOML is a parse, not a substitution, and this has to keep the
-# bare keys above the first table.
-profile=$(printf '%s\n' "$rendered" | python3 -c '
-import sys
-text = sys.stdin.read()
-lines = text.split("\n")
-# Drop the agent-args line: it names a model the self-test never asks for.
-lines = [l for l in lines if not l.startswith("agent-args")]
-text = "\n".join(lines)
-text += """
-# --- the self-test replaces the agent command -------------------------------------------
-#
-# A later table wins over the pack, which is why this overrides @box/pi. Everything else - packs,
-# routes, plugin, storage - is the profile above, so the grants and the credential are the same ones
-# a session gets. The script reads no secret and prints none.
-[agent]
-command = ["/bin/sh", "%s"]
-""" % sys.argv[1]
-sys.stdout.write(text)
-' "$RUNNER")
+# The transformation is its own file rather than an inline `python3 -c`: the heredoc had to quote TOML
+# brackets, backticks and both quote characters at once, and the first two attempts at it produced a
+# script that would not parse. A file can be read, reviewed, and tested on its own.
+profile=$(printf '%s\n' "$rendered" | python3 "$REPO/bin/render-to-selftest.py" "$RUNNER")
 
 if [ "$MODE" = print ]; then
     say "--- would copy $SELFTEST -> $RUNNER ---"

@@ -183,11 +183,20 @@ them starts a session, so none of them can tell you whether `git` runs, whether 
 whether the credential GitHub receives is the one the reader returned. Those are the failures you meet
 one relaunch at a time.
 
-`bin/selftest.sh` closes that gap by running the questions **inside a real box**:
+`bin/selftest.sh` closes that gap by running the questions **inside a real box**. It needs the
+repository beside it — it renders the profile and copies the in-box script — so there are two ways in:
 
 ```sh
+# no checkout (the way the profile was installed):
+curl -fsSL https://raw.githubusercontent.com/sven1103-agent/pi-box-profile/main/bin/selftest-remote.sh | sh
+
+# from a checkout:
 sh bin/selftest.sh
 ```
+
+The first downloads the tree at `main`, runs the same script from it, and removes it. There is one
+self-test, not a second copy that could drift. Both take `--print` and `--keep`, and the remote one
+takes `--ref <tag>`.
 
 It installs a **throwaway** profile — same packs, routes, plugin and storage rows as the real one, so
 the same grants and the same credential — replaces only the agent command with
@@ -237,7 +246,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-79 checks: 36 static, 9 render, 8 bootstrap, 17 host, 5 exec, 4 runner. A check's `why` field says what breaks
+80 checks: 37 static, 9 render, 8 bootstrap, 17 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
