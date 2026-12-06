@@ -741,6 +741,17 @@ Both are needed: `command = ["/bin/bash", ...]` **and** `/bin/bash` merged into 
 `[agent.filesystem] exec` list. Merged, not appended — a second `[agent.filesystem]` header is a TOML
 parse error rather than an addition.
 
+3. **And the script still has to be readable.** `/bin/bash` then starts and cannot open its own
+   argument, because the agent's grants cover the project, node, pi and the box's storage, and nothing
+   under `~/.local/share`:
+
+   ```console
+   /bin/bash: /Users/.../selftest-inside-box.sh: Operation not permitted
+   ```
+
+   One `read_file` entry on the exact file is the narrowest grant that works; `read` on the folder
+   would hand the agent every sibling kept there.
+
 This is also why a pi session's shell is `BOX_SHELL_PATH`: `@box/pi` says the box cannot run
 `/bin/bash` directly, so pi's bash tool is routed through the pack's own alias. The self-test needs no
 shell features, so a real binary plus a grant is enough.

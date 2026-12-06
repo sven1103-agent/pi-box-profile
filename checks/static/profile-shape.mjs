@@ -11,6 +11,7 @@
  *
  * Falsification: move `plugins` below `[profile]` and watch this fail.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -288,27 +289,65 @@ const selftestChecks = [
       "all. Both halves are the difference between a self-test that reports and one that dies.",
     kind: "static",
     run({ root }) {
-      const script = readFileSync(join(root, "bin", "render-to-selftest.py"), "utf8");
-      if (!/command = \["\/bin\/bash"/.test(script)) {
+      /*
+       * The script has to be READABLE, not merely executable: /bin/bash started and then could not open
+       * it - measured, "/bin/bash: .../selftest-inside-box.sh: Operation not permitted". Asserted by
+       * running the transformation rather than by matching text, because the file's own docstring
+       * mentions `read_file` and an earlier version of this check passed on a broken merge.
+       */
+      const runner = "/tmp/selftest-check/inside-box.sh";
+      const sample = [
+        "[profile]",
+        'name = "sample"',
+        "agent-args = [\"--model\", \"x\"]",
+        "",
+        "[agent.filesystem]",
+        "read_file = [",
+        '  "/opt/homebrew/etc/openssl@4/openssl.cnf",',
+        "]",
+        "",
+      ].join("\n");
+      let out;
+      try {
+        out = execFileSync("python3", [join(root, "bin", "render-to-selftest.py"), runner], {
+          input: sample,
+          encoding: "utf8",
+          timeout: 20_000,
+        });
+      } catch (error) {
+        throw new Error("bin/render-to-selftest.py failed on a minimal profile: " + (error.stderr ?? error.message));
+      }
+      const filesystem = /^\[agent\.filesystem\]\n([\s\S]*?)(?=\n\[|\n$)/m.exec(out)?.[1] ?? "";
+      if (!filesystem.includes("exec") || !/exec = \[".*\/bin\/bash"/.test(filesystem)) {
+        throw new Error("the transformed profile grants no exec on /bin/bash, so the agent cannot start it");
+      }
+      /*
+       * Scoped to the read_file LIST, not to the document: the runner path also appears in the generated
+       * `[agent] command` line, so a whole-document search passed on a transformation that granted
+       * nothing. Measured - that is exactly how the first version of this check stayed green while
+       * /bin/bash could not open the script.
+       */
+      const readFileList = /^read_file = \[([\s\S]*?)\]/m.exec(filesystem)?.[1] ?? "";
+      if (!readFileList.includes(runner)) {
         throw new Error(
-          "the throwaway profile does not name /bin/bash. /bin/sh on macOS is a shim Box cannot follow, and " +
-            "the self-test then dies before its first line.",
+          "the transformed profile does not name " + runner + " in [agent.filesystem] read_file, so /bin/bash " +
+            "starts and cannot open the script: measured, 'Operation not permitted'.",
         );
       }
-      if (!/exec = \["\/bin\/bash"\]/.test(script)) {
+      // Counted as TABLE HEADERS, not as substrings: the generated comment names the table too, and an
+      // earlier version of this line counted that mention and failed a correct transformation.
+      const headers = out.split("\n").filter((line) => line.trim() === "[agent.filesystem]").length;
+      if (headers !== 1) {
         throw new Error(
-          "the throwaway profile grants no exec on /bin/bash, so the agent's sandbox starts the command and " +
-            "immediately fails to execute it. The pack grants exec on node alone.",
+          "the transformation declares [agent.filesystem] twice. A second table of the same name is a TOML " +
+            "parse error, not an addition.",
         );
+      }
+      if (/^agent-args/m.test(out)) {
+        throw new Error("agent-args survived the transformation, and the self-test names no model");
       }
       // Merged, not appended: a second [agent.filesystem] header is a TOML parse error, not an addition.
-      if (!/MARKER|read_file = \[/.test(script)) {
-        throw new Error(
-          "the exec grant is not merged into the existing [agent.filesystem] table. A second table of the " +
-            "same name makes the whole profile unparseable.",
-        );
-      }
-      return "self-test profile names /bin/bash and grants exec on it";
+      return "self-test profile names /bin/bash, grants exec on it, and grants read_file on the script";
     },
   },
 

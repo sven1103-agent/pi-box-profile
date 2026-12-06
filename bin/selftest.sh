@@ -109,13 +109,28 @@ fi
 say 'running the in-box self-test (this starts a real box; it needs no model)'
 say ''
 set +e
-box run "$NAME" --no-banner
+# `--no-banner` alone still prints every B0201 disclosure line, and Box prints a page of them per
+# tool: a real run produced some four hundred lines before the first check, which reads as the command
+# hanging and invites a Ctrl-C that hides the result. They are diagnostics, not findings, so they go to
+# a log and only the self-test's own lines reach the terminal. The log is named, so nothing is lost.
+LOG="$HOME/.cache/pi-box-profile/selftest-$(date +%Y%m%d-%H%M%S).log"
+mkdir -p "$(dirname "$LOG")"
+box run "$NAME" --no-banner >"$LOG" 2>&1
 status=$?
 set -e
+# The self-test's own output is the PASS/FAIL lines; the disclosure is everything else.
+grep -E '^(PASS|FAIL) ' "$LOG" || true
+say ''
+say "full log   $LOG"
 
 say ''
 if [ "$status" -eq 0 ]; then
     say 'RESULT  every property held'
+elif [ "$status" -eq 126 ] || [ "$status" -eq 127 ]; then
+    say "RESULT  the box could not start the self-test (exit $status) - see the log above, not a property."
+elif ! grep -q '^\(PASS\|FAIL\) ' "$LOG"; then
+    say "RESULT  the self-test produced no checks at all (exit $status). The log's last lines say why."
+    tail -3 "$LOG" | sed 's/^/        /'
 else
     say "RESULT  $status propert(y/ies) failed. Each FAIL line above names the fix."
 fi
