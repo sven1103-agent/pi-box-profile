@@ -121,36 +121,40 @@ deny_write = [
 # and sets PI_CODING_AGENT_DIR there. A grant on that folder would hand the agent the host's
 # auth.json, and Box refuses it anyway: a storage source may not lie in a write grant.
 
-# git's identity rides on the tool's COMMAND LINE, and nothing less survives every layer.
+# git's identity is delivered as a CONFIG ENTRY through the environment, which is the one route that
+# needs nothing to exist first and leaves the command alone.
 #
-# What was tried first, and why each failed:
+# Three other routes were measured, and each failed differently - all three looked correct:
 #
-#   1. A config file copied into the run's storage, with the git tool granted a read on it. Box resolves
-#      grants at start-up and DROPS one whose path is absent on the host - and on a FRESH run the storage
-#      folder is created later in the same start-up. Measured: `dropped ... from tool git: not on this
-#      host`, and git then read no config at all.
+#   1. A config file copied into the run's storage, the git tool granted a read on it. Box resolves
+#      grants at start-up and DROPS one whose path is absent on the host, and on a FRESH run that
+#      folder is created later in the same start-up. `dropped ... from tool git: not on this host`.
 #   2. A tool's own storage, `[tool.<name>.storage]`. Documented for a tool table's full form, and the
-#      CLI drops it from a profile - so nothing created the folder and the copy row never landed.
-#   3. The four `GIT_AUTHOR_*` variables in `[tool.git.env]`. They reach the resolved `box.toml` and the
-#      git tool still would not author a commit: measured in a session, `git var GIT_AUTHOR_IDENT`
-#      exiting 128. Whatever the delivery does, it is not something this profile can rely on.
+#      CLI drops it from a profile, so nothing created the folder and the copy never landed.
+#   3. `-c user.name=...` on `[tool.git] command`. Git reads it, and the tool then never matches:
+#      Box selects a tool by the PREFIX of the command, so `git --version` no longer starts a table
+#      whose command is `git -c user.name=... git`. Measured in a session: `git --version` printed
+#      nothing at all. Overriding the command also costs the generated spawn permit.
 #
-# `-c user.name=...` is read by git from its own argv, so it needs no environment delivery, no path to
-# exist, and no file to be read. It is the one route with no moving parts.
+# `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` has neither problem. git reads these as extra config entries
+# from its environment, exactly as it reads `-c`, and it is what @box/git ITSELF uses to rewrite
+# github.com remotes - so the mechanism is already proven on this path. The command stays the pack's,
+# so the tool still matches `git <anything>` and Box still generates its permit.
 #
-# THE COST IS AN EXPLICIT PERMIT. A `[tool.<name>] command` in a profile gets no generated
-# `shell:spawn` rule - Box's docs say so - so `policy.dw` carries `spawn_git` by hand, pinned to the
-# resolved program path. Drop that rule and git stops starting, which reads as a broken install.
-[tool.git]
-command = [
-    "@@GIT_PROGRAM@@",
-    "-c", "user.name=@@GIT_NAME@@",
-    "-c", "user.email=@@GIT_EMAIL@@",
-]
-
+# Setting GIT_CONFIG_COUNT replaces the pack's own value of "2", which is why both of its entries are
+# repeated below. Dropping them silently turns off the HTTPS rewrite.
 [tool.git.env]
 GIT_CONFIG_GLOBAL = "/dev/null"
 GIT_CONFIG_SYSTEM = "/dev/null"
+GIT_CONFIG_COUNT = "4"
+GIT_CONFIG_KEY_0 = "url.https://github.com/.insteadOf"
+GIT_CONFIG_VALUE_0 = "git@github.com:"
+GIT_CONFIG_KEY_1 = "url.https://github.com/.insteadOf"
+GIT_CONFIG_VALUE_1 = "ssh://git@github.com/"
+GIT_CONFIG_KEY_2 = "user.name"
+GIT_CONFIG_VALUE_2 = "@@GIT_NAME@@"
+GIT_CONFIG_KEY_3 = "user.email"
+GIT_CONFIG_VALUE_3 = "@@GIT_EMAIL@@"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
 #

@@ -299,54 +299,64 @@ export const checks = [
     },
   },
   {
-    id: "merged-git-identity-is-the-operators-not-the-packs-fallback",
-    title: "The git tool's command carries the operator's identity, and a permit admits that exact program",
+    id: "merged-git-identity-and-https-rewrite-both-reach-the-tool",
+    title: "GIT_CONFIG_COUNT carries the operator's identity AND the pack's two HTTPS rewrite entries",
     why:
-      "A boxed commit was authored `Box Workload <workload@example.invalid>` and nothing reported it, because " +
-      "a missing identity is not an error. Three delivery routes were measured and each failed for a " +
-      "different reason: a copied config needs a grant on a storage folder that does not exist on a fresh " +
-      "run (Box drops it), a tool's own storage is dropped from a profile by the CLI, and `[tool.git.env]` " +
-      "did not reach the tool - `git var GIT_AUTHOR_IDENT` exited 128 in a session. So the identity travels " +
-      "as `-c user.name=...` on the tool's command, which git reads from its own argv. The cost is that a " +
-      "profile-supplied command gets NO generated spawn permit, so one has to exist in policy.dw, pinned to " +
-      "the same resolved path - without it git does not start at all.",
+      "Four delivery routes were measured for the git identity and each failed differently: a copied " +
+      "config needs a grant Box drops on a fresh run; a tool's own storage is dropped from a profile by the " +
+      "CLI; `[tool.git.env] GIT_AUTHOR_*` reached box.toml and git still exited 128; and `-c user.name=` on " +
+      "`[tool.git] command` worked for git but the tool never matched again, because Box selects a tool by " +
+      "the PREFIX of the command, so `git --version` started nothing. `GIT_CONFIG_KEY_n` is what @box/git " +
+      "itself uses. Setting GIT_CONFIG_COUNT then REPLACES the pack's value, so its two URL-rewrite entries " +
+      "have to be repeated - drop them and github.com remotes silently go back to SSH, which cannot work.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
       const data = resolved(context);
       if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
 
-      const git = data.box_toml?.tool?.git ?? {};
-      const command = git.command ?? [];
-      const joined = command.join(" ");
-      const offenders = [];
+      const env = data.box_toml?.tool?.git?.env ?? {};
+      const count = Number(env.GIT_CONFIG_COUNT);
+      if (!Number.isInteger(count) || count < 1) {
+        throw new Error("[tool.git.env] sets no usable GIT_CONFIG_COUNT, so no extra config entry reaches git");
+      }
 
-      const name = /user\.name=([^\s"']+)/.exec(joined)?.[1];
-      const email = /user\.email=([^\s"']+)/.exec(joined)?.[1];
-      if (name === undefined || name === "") {
-        offenders.push("[tool.git] command carries no `-c user.name=`, so a commit falls back to the pack's author");
-      } else if (/^Box\s*Workload$/i.test(name) || /@example\.invalid$/.test(email ?? "")) {
-        offenders.push(
-          "the git identity is the pack's placeholder (" + name + " <" + (email ?? "?") + ">). bin/render.mjs reads " +
-            "the operator's git config --global; an unset value there means no [user] section on the host.",
+      // Every key/value pair, so a gap in the numbering is caught rather than silently truncating.
+      const entries = new Map();
+      for (let index = 0; index < count; index += 1) {
+        const key = env["GIT_CONFIG_KEY_" + index];
+        const value = env["GIT_CONFIG_VALUE_" + index];
+        if (key === undefined || value === undefined) {
+          throw new Error(
+            "GIT_CONFIG_COUNT is " + count + " and GIT_CONFIG_KEY_" + index + "/VALUE_" + index + " is missing, " +
+              "so git stops reading extra entries at the gap",
+          );
+        }
+        entries.set(key, value);
+      }
+
+      const name = entries.get("user.name");
+      const email = entries.get("user.email");
+      if (name === undefined || email === undefined) {
+        throw new Error("the git config entries carry no user.name/user.email, so a commit uses the pack's author");
+      }
+      if (/^Box\s*Workload$/i.test(name) || /@example\.invalid$/.test(email)) {
+        throw new Error(
+          "the git identity is the pack's placeholder (" + name + " <" + email + ">). bin/render.mjs reads the " +
+            "operator's git config --global; an unset value there means no [user] section on the host.",
         );
       }
 
-      const program = command[0];
-      if (typeof program !== "string") {
-        offenders.push("[tool.git] command names no program");
-      } else {
-        const policy = String(data.policy ?? data.box_toml?.policy ?? "");
-        if (!policy.includes('context.input.program_path == "' + program + '"')) {
-          offenders.push(
-            "[tool.git] command starts " + program + " and no shell:spawn rule pins that path. A profile-supplied " +
-              "command gets no generated permit, so `git` does not start and the failure reads as a broken install.",
-          );
-        }
+      const rewrite = entries.get("url.https://github.com/.insteadOf");
+      if (rewrite === undefined) {
+        throw new Error(
+          "the config entries carry no `url.https://github.com/.insteadOf`. GIT_CONFIG_COUNT replaces the " +
+            "pack's value, so its two rewrite entries must be repeated here; without them a github.com " +
+            "remote goes back to SSH, which a box cannot use.",
+        );
       }
 
-      if (offenders.length > 0) throw new Error(offenders.join("\n"));
-      return "git carries " + name + " <" + email + ">, and its permit names " + program;
+      return "git identity " + name + " <" + email + ">, and the HTTPS rewrite is intact";
     },
   },
   {

@@ -31,7 +31,7 @@
  *   node bin/render.mjs --projection DIR    a different projection directory
  */
 import { execFileSync } from "node:child_process";
-import { realpathSync, readFileSync, statSync } from "node:fs";
+import { realpathSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,27 +113,7 @@ export function gitIdentity(env = process.env) {
   return {
     name: ask("user.name") || "Box Workload",
     email: ask("user.email") || "workload@example.invalid",
-    /*
-     * The git PROGRAM, resolved here for the same reason: a template holding /opt/homebrew/bin/git would
-     * ship one machine's prefix, and `no-absolute-host-paths` refuses it. @box/git resolves the same
-     * program from PATH, so this follows the same order - the operator's PATH, first match wins.
-     */
-    program: which("git", env) ?? "/usr/bin/git",
   };
-}
-
-/** The first `git` on PATH, resolved to a real path, or undefined. */
-function which(program, env) {
-  for (const dir of String(env.PATH ?? "/usr/bin:/bin").split(":")) {
-    if (dir === "") continue;
-    const candidate = join(dir, program);
-    try {
-      if (statSync(candidate).isFile()) return realpathSync(candidate);
-    } catch {
-      /* the next one */
-    }
-  }
-  return undefined;
 }
 
 /** A git identity value as one TOML string element, refused if it would break the array. */
@@ -157,23 +137,6 @@ function routes() {
   }
 }
 
-/**
- * The policy file, with the same substitutions as the profile.
- *
- * `policy.dw` carries one zealous thing: the `shell:spawn` rule for a tool whose command the profile
- * overrides. Box generates that rule only for a command a PACK supplies, so a profile that changes git's
- * command to carry `-c user.name=...` has to write the permit itself - and the permit must name the path
- * Box resolved, which is a property of the machine. Hence the substitution rather than a literal.
- */
-export function renderPolicy(options = {}) {
-  const identity = gitIdentity(options.env);
-  const template = readFileSync(join(ROOT, "profile", "policy.dw"), "utf8");
-  const rendered = template.split("@@GIT_PROGRAM@@").join(identityValue(identity.program, "program"));
-  const leftover = /@@[A-Z_]+@@/.exec(rendered);
-  if (leftover !== null) throw new Error("unfilled placeholder " + leftover[0] + " in the rendered policy");
-  return rendered;
-}
-
 export function renderProfile(options = {}) {
   const name = options.name ?? PROFILE_NAME;
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
@@ -190,7 +153,6 @@ export function renderProfile(options = {}) {
   const rendered = template
     .replace("@@NAME@@", name)
     .replace("@@MODEL_LINE@@", modelLine(model))
-    .replaceAll("@@GIT_PROGRAM@@", identityValue(identity.program, "program"))
     .replaceAll("@@GIT_NAME@@", identityValue(identity.name, "user.name"))
     .replaceAll("@@GIT_EMAIL@@", identityValue(identity.email, "user.email"))
     .replaceAll("@@PROJECTION@@", dir);

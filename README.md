@@ -283,19 +283,21 @@ When you change a file, add or update a check that can fail, then re-run the sui
 A session can commit, push and use `gh`. Three pieces make that work, and the first was broken in a
 way nothing reported.
 
-**Identity.** The renderer reads your own `git config --global user.name` and `user.email` and puts them
-on the git tool's command line as `-c user.name=…`. Three other routes were measured and each failed for
-a different reason, which is worth recording because all three look right:
+**Identity.** The renderer reads your own `git config --global user.name` and `user.email` and delivers
+them as extra git config entries, `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` — the same mechanism
+`@box/git` already uses to rewrite github.com remotes. Four other routes were measured and each failed
+differently, which is why this one is worth stating:
 
 | Route | Why it fails |
 | --- | --- |
-| a copied config file + a read grant on the run's storage | Box resolves grants at startup and drops one whose path is absent — and on a **fresh** run the storage folder is created later |
+| a copied config + a read grant on the run's storage | Box drops a grant whose path is absent, and on a **fresh** run the storage folder is created later |
 | `[tool.<name>.storage]` | documented for a tool table's full form, but the CLI drops it from a profile |
 | `[tool.git.env] GIT_AUTHOR_*` | reaches `box.toml`, and `git var GIT_AUTHOR_IDENT` still exits 128 in a session |
+| `-c user.name=…` on `[tool.git] command` | git reads it, and the tool stops matching: Box selects a tool by the **prefix** of the command, so `git --version` starts nothing — and it costs the generated spawn permit |
 
-`-c` is read from git's own argv, so it needs no path to exist and no variable to survive delivery. The
-cost: a **profile-supplied command gets no generated spawn permit**, so `policy.dw` carries `spawn_git`
-by hand, rendered with the resolved path. Drop that rule and `git` does not start.
+Because `GIT_CONFIG_COUNT` replaces the pack's value, this profile repeats the pack's two
+`url.https://github.com/.insteadOf` entries. Drop them and github.com remotes go back to SSH, which a
+box cannot use.
 
 **Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
 considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`

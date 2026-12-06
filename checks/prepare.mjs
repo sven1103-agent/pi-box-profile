@@ -34,7 +34,7 @@
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderPolicy, renderProfile } from "../bin/render.mjs";
+import { renderProfile } from "../bin/render.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const NAME = process.env.PI_BOX_PROFILE_NAME ?? "pi-box-profile";
@@ -94,13 +94,7 @@ export function stage({ clean = false } = {}) {
 
   cpSync(join(ROOT, "projection", "models.json"), join(paths.projection, "models.json"));
   cpSync(join(ROOT, "projection", "auth.json"), join(paths.projection, "auth.json"));
-  /*
-   * The RENDERED policy, not the template. `policy.dw` carries a `@@GIT_PROGRAM@@` substitution for the
-   * hand-written spawn permit, and staging the raw template gave Box a literal placeholder - which made
-   * `merged-every-tool-the-routes-need-can-actually-run` fail naming a path no rule pinned, on a correct
-   * profile. The installer renders it the same way, so this is the artifact an operator gets.
-   */
-  writeFileSync(paths.policy, renderPolicy());
+  cpSync(join(ROOT, "profile", "policy.dw"), paths.policy);
 
   // The renderer takes the projection directory as an argument, which is what keeps the staged
   // profile's storage sources pointing at the staged projection rather than at ~/.config.
