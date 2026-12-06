@@ -363,3 +363,43 @@ read_file = [
 otherwise have Box REFUSE the required path and fail the run. `when = "macos"` because the path is
 meaningless on Linux. `render-grants-node-its-openssl-configuration` fails if any of the three is dropped,
 and `no-absolute-host-paths` permits the literal path only in that exact entry form.
+
+---
+
+## 19. `reasoning` defaults to false, so a static model offers only `off`
+
+**Measured** with pi's own resolution function:
+
+```
+$ node --input-type=module -e "... getSupportedThinkingLevels({...model, provider}) ..."
+litellm/deepseek-ai/DeepSeek-V4.1-Flash-1017   reasoning=undefined → ["off"]
+litellm/deepseek-ai/DeepSeek-V4.1-Flash-1017   reasoning=true      → ["off","minimal","low","medium","high"]
+```
+
+The implementation is one line — `if (!model.reasoning) return ["off"]` — and pi's models schema gives
+`reasoning` a **default of false**. So a model declared without it offers no thinking level above off, on
+any provider, with nothing printed anywhere.
+
+The host does not hit this. Its `litellm` provider is declared with `modelOverrides` only, so pi discovers
+every model at runtime from `/v1/model/info` and reads `supports_reasoning` there. A projection cannot do
+that: discovery needs a request, and a failed one leaves **zero** models (C23). Measured, by dropping the
+static list and keeping the provider:
+
+```
+$ PI_CODING_AGENT_DIR=<provider with no models> pi --list-models
+No models available. Use /login ...
+```
+
+So the capability is copied in by hand, and it has to be kept true. Same for `contextWindow` and
+`maxTokens`: pi defaults an undeclared window small, so a 1M model was reported as 131072 and
+auto-compaction fired far too early.
+
+**Consequence.** Every model in `projection/models.json` states `reasoning`, `contextWindow` and
+`maxTokens` explicitly. The values come from `pi --list-models` on the host (its `thinking` column) or from
+`/v1/model/info` (`supports_reasoning`, `max_tokens`).
+`every-projected-model-states-its-reasoning-capability` and
+`every-projected-model-pins-its-token-limits` fail when one is missing or the wrong type.
+
+One model is deliberately absent from the host's list and present here: `Qwen/Qwen3.6-35B-A3B` has no
+usable `max_input_tokens` in `/v1/model/info`, so pi's discovery SKIPS it. Naming it in the projection is
+what makes it selectable inside the box.

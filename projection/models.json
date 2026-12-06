@@ -5,7 +5,7 @@
     "@box/pi does not copy models.json at all, so a box with no projection starts pi printing",
     "'No models available. Use /login ...'. This file is what closes that gap.",
     "",
-    "Two rules, both measured, and both silent when broken:",
+    "Three rules, all measured, and all silent when broken:",
     "",
     "1. apiKey is `$VAR`, never a literal and never a !command. `$VAR` resolves to the",
     "   placeholder Box provisions; a literal is refused at the gateway with",
@@ -19,7 +19,21 @@
     "   unrouted openrouter therefore WINS the pick and the session dies at the proxy with a",
     "   `403 ... HTTP Tunneling` that names no host.",
     "",
-    "checks/static/projection-vars.mjs holds both rules, and checks/host/routes-cover.mjs",
+    "3. `reasoning` must be STATED per model, because it defaults to false and pi returns",
+    "   [\"off\"] as the only thinking level when it is. Measured with pi's own",
+    "   getSupportedThinkingLevels(): a model with no `reasoning` offers [\"off\"], and the same",
+    "   model with `reasoning: true` offers [\"off\",\"minimal\",\"low\",\"medium\",\"high\"]. The",
+    "   host does not hit this - its litellm provider is declared with modelOverrides only, so pi",
+    "   discovers every model live and reads supports_reasoning from /v1/model/info. A projection",
+    "   cannot: discovery needs a request, and a failed one leaves zero models (C23). So the",
+    "   capability is copied in by hand and has to be kept true.",
+    "",
+    "   For these models: `pi --list-models` on the host prints the thinking column, and",
+    "   /v1/model/info carries supports_reasoning. Both were read; a model whose capability is",
+    "   unknown belongs in `opencode-go-private`-style static form only after one of the two says",
+    "   so.",
+    "",
+    "checks/static/projection-vars.mjs holds rules 1 and 3, and checks/host/routes-cover.mjs",
     "holds rule 2 against the rendered profile."
   ],
   "providers": {
@@ -28,11 +42,11 @@
       "baseUrl": "https://llm.mlcloud.uni-tuebingen.de/v1",
       "apiKey": "$LITELLM_API_KEY",
       "models": [
-        { "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017", "contextWindow": 131072 },
-        { "id": "prima", "contextWindow": 131072 },
-        { "id": "claude-deepseek" },
-        { "id": "Qwen/Qwen3.6-35B-A3B" },
-        { "id": "google/gemma-4-31B-it-qat-w4a16-ct" }
+        { "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017", "reasoning": true, "contextWindow": 1000000, "maxTokens": 32768 },
+        { "id": "prima", "reasoning": true, "contextWindow": 1000000, "maxTokens": 262144 },
+        { "id": "claude-deepseek", "reasoning": true, "contextWindow": 1000000, "maxTokens": 262144 },
+        { "id": "google/gemma-4-31B-it-qat-w4a16-ct", "reasoning": true, "contextWindow": 262144, "maxTokens": 65536 },
+        { "id": "Qwen/Qwen3.6-35B-A3B", "reasoning": true, "contextWindow": 262144, "maxTokens": 16384 }
       ]
     },
     "opencode-go-private": {
@@ -40,9 +54,9 @@
       "baseUrl": "https://opencode.ai/zen/go/v1",
       "apiKey": "$OPENCODE_GO_PRIVATE_API_KEY",
       "models": [
-        { "id": "kimi-k3" },
-        { "id": "qwen3.7-plus" },
-        { "id": "deepseek-v4-flash" }
+        { "id": "kimi-k3", "reasoning": true, "contextWindow": 131072, "maxTokens": 16384 },
+        { "id": "qwen3.7-plus", "reasoning": true, "contextWindow": 262144, "maxTokens": 16384 },
+        { "id": "deepseek-v4-flash", "reasoning": false, "contextWindow": 131072, "maxTokens": 16384 }
       ]
     }
   }

@@ -203,4 +203,75 @@ export const checks = [
       return "all routes are the bare form";
     },
   },
+  {
+    id: "every-projected-model-states-its-reasoning-capability",
+    title: "Every model in the projection carries an explicit `reasoning` flag, so thinking levels exist",
+    why:
+      "`reasoning` defaults to FALSE in pi's models schema, and pi's getSupportedThinkingLevels() returns " +
+      "[\"off\"] as the only level when it is false - so a session under this profile offered no thinking " +
+      "level above off, on any model, and the host offered five. Measured with pi's own function: absent " +
+      "gives [\"off\"]; `reasoning: true` gives [\"off\",\"minimal\",\"low\",\"medium\",\"high\"]. The " +
+      "host never hits it because it declares litellm with modelOverrides only and discovers each model " +
+      "live; a projection cannot, since discovery needs a request and a failed one leaves zero models.",
+    kind: "static",
+    run({ root }) {
+      const offenders = [];
+      let counted = 0;
+      for (const { name, entry } of projectedProviders(root)) {
+        for (const model of entry.models ?? []) {
+          counted += 1;
+          if (typeof model.reasoning !== "boolean") {
+            offenders.push(
+              name + "/" + model.id + ": reasoning is " + (model.reasoning === undefined ? "absent" : JSON.stringify(model.reasoning)),
+            );
+          }
+        }
+      }
+      if (counted === 0) throw new Error("the projection declares no models, so the check proves nothing");
+      if (offenders.length > 0) {
+        throw new Error(
+          offenders.join("\n") +
+            "\n\nA model with no `reasoning` offers only the 'off' thinking level, silently. Write " +
+            "`\"reasoning\": true` or `\"reasoning\": false` from what the provider reports - `pi --list-models` " +
+            "prints the thinking column, and /v1/model/info carries supports_reasoning.",
+        );
+      }
+      return counted + " models, each stating reasoning explicitly";
+    },
+  },
+  {
+    id: "every-projected-model-pins-its-token-limits",
+    title: "Every model pins its context window and max output, so compaction and the footer are not guesses",
+    why:
+      "pi defaults an undeclared contextWindow to a small number, so a model with a 1M window was reported as " +
+      "131072: auto-compaction fired far too early and the footer understated what was left. The host reads " +
+      "these from /v1/model/info at discovery; a projection has no such call, so the numbers have to be " +
+      "written down and kept true - and pi SKIPS a discovered model with no usable max_input_tokens, which is " +
+      "why one litellm model appeared in this file and not in the host's list.",
+    kind: "static",
+    run({ root }) {
+      const offenders = [];
+      let counted = 0;
+      for (const { name, entry } of projectedProviders(root)) {
+        for (const model of entry.models ?? []) {
+          counted += 1;
+          for (const field of ["contextWindow", "maxTokens"]) {
+            const value = model[field];
+            if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+              offenders.push(name + "/" + model.id + ": " + field + " is " + JSON.stringify(value ?? null));
+            }
+          }
+        }
+      }
+      if (counted === 0) throw new Error("the projection declares no models, so the check proves nothing");
+      if (offenders.length > 0) {
+        throw new Error(
+          offenders.join("\n") +
+            "\n\nBoth numbers matter: contextWindow decides when auto-compaction runs, and maxTokens caps a " +
+            "response. Read them from `pi --list-models` on the host, or from the provider.",
+        );
+      }
+      return counted + " models, each pinning both limits";
+    },
+  },
 ];
