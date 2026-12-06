@@ -71,22 +71,24 @@ esac
 # Read the file the storage row copies in, then confirm git actually uses it. Both matter: a missing
 # global config is NOT an error to git, so it falls back to the pack's `Box Workload
 # <workload@example.invalid>`, which is a valid commit by a wrong author.
-# Report FACTS, not a conclusion. An earlier version derived one path and printed one sentence, which
-# could not distinguish a copy that never happened from a file git could not see - and cost two rounds.
+# The author a commit will actually carry, asked of GIT ITSELF.
 #
-# The identity now travels in the git tool's ENVIRONMENT rather than a config file, so the variable to
-# check is GIT_AUTHOR_NAME: it needs no path to exist, which is exactly why it replaced the copy.
-author=$(via_shell 'printf %s "$GIT_AUTHOR_NAME"')
-case $author in
+# Reading `$GIT_AUTHOR_NAME` here was wrong and reported a failure on a working profile: the variable
+# lives in the GIT TOOL's environment and this script runs in the AGENT's, which is not the same
+# environment at all. Only the program that will make the commit can say what the commit will carry.
+identity=$(via_shell 'git var GIT_AUTHOR_IDENT')
+case $identity in
     '')
-        fail "git identity variable: GIT_AUTHOR_NAME is unset in the git tool's environment, so a commit is authored by the pack's fallback"
+        fail "git identity: 'git var GIT_AUTHOR_IDENT' printed nothing, so the git tool did not start"
         ;;
-    'Box Workload')
-        fail "git identity variable: GIT_AUTHOR_NAME is the pack's 'Box Workload'. bin/render.mjs reads the operator's git config --global; an unset value there means no [user] section on the host."
+    *'Box Workload <workload@example.invalid>'*)
+        fail "git identity: a commit would be authored by the pack's 'Box Workload <workload@example.invalid>'. bin/render.mjs reads the operator's git config --global; an unset value there means no [user] section on the host."
+        ;;
+    *'<'*'>'*)
+        pass "git identity: $identity"
         ;;
     *)
-        email=$(via_shell 'printf %s "$GIT_AUTHOR_EMAIL"')
-        pass "git identity variable: GIT_AUTHOR_NAME=$author, GIT_AUTHOR_EMAIL=${email:-empty}"
+        fail "git identity: 'git var GIT_AUTHOR_IDENT' returned '$(printf '%s' "$identity" | head -1)', which names no author"
         ;;
 esac
 

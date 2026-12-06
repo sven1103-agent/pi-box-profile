@@ -277,6 +277,35 @@ export const checks = [
  * box, but its output goes to a terminal and into whatever the operator pastes into an issue).
  */
 const selftestChecks = [  {
+    id: "selftest-asks-git-for-the-identity-not-the-shell",
+    title: "The self-test reads the author from git var GIT_AUTHOR_IDENT, not from the shell's environment",
+    why:
+      "Reading `$GIT_AUTHOR_NAME` inside the self-test reported `unset` on a profile where the value was " +
+      "present the whole time: it lives in the GIT TOOL's environment and the self-test runs in the AGENT's, " +
+      "which are different environments. Only the program that makes the commit can say what the commit will " +
+      "carry, so the question has to be asked of git - `git var GIT_AUTHOR_IDENT` - through the box shell, " +
+      "which is what puts it in the tool's sandbox.",
+    kind: "static",
+    run({ root }) {
+      const script = readFileSync(join(root, "checks", "selftest", "inside-box.sh"), "utf8");
+      if (!/git var GIT_AUTHOR_IDENT/.test(script)) {
+        throw new Error(
+          "the self-test does not ask git for the author identity, so it can only report the agent's " +
+            "environment - which is not where a tool's variables live. Measured: that reports `GIT_AUTHOR_NAME " +
+            "is unset` on a working profile.",
+        );
+      }
+      const shellRead = [...script.matchAll(/^\s*\w+=\$\{?(GIT_AUTHOR_NAME|GIT_COMMITTER_NAME)\b/gm)];
+      if (shellRead.length > 0) {
+        throw new Error(
+          "the self-test reads " + shellRead[0][1] + " from the agent's environment. It lives in the git " +
+            "tool's, so that read reports a failure that is not there.",
+        );
+      }
+      return "identity is asked of git, through the box shell";
+    },
+  },
+  {
     id: "selftest-reaches-tools-through-the-box-shell",
     title: "The self-test runs git and gh through BOX_SHELL_PATH, not directly",
     why:

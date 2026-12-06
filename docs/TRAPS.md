@@ -901,3 +901,37 @@ pack's placeholder, on an empty value, or on an author/committer disagreement.
 A tool's own storage (`[tool.<name>.storage]`) would avoid all of this and is **not available to a
 profile**: it is documented for a tool table's full form, but the CLI drops the table, so `box.toml`
 carries no `[tool.git.storage]`, nothing creates the folder, and its copy row never materialises.
+
+---
+
+## 35. A tool's environment is not the agent's, so a self-test cannot read its variables
+
+The self-test reported:
+
+```
+FAIL  git identity variable: GIT_AUTHOR_NAME is unset in the git tool's environment
+```
+
+The value was present the whole time — in the **git tool's** environment, which is a different
+environment from the one the self-test runs in. `[tool.git.env]` is delivered to the process Box starts
+for that tool; the agent's environment, and the box's Shell, do not carry it. A `shell:spawn` decision
+starts the tool with its own table's variables, and nothing copies them back.
+
+**Consequence.** Any question about what a *tool* will do has to be asked of the tool. For the author of
+a commit that means `git var GIT_AUTHOR_IDENT`, run through `$BOX_SHELL_PATH` so it lands in the tool's
+sandbox:
+
+```console
+$ git var GIT_AUTHOR_IDENT
+sven1103-agent <sven1103-agent@users.noreply.github.com> 1796583908 +0100
+```
+
+That is the same value git would stamp on a commit, which is the thing under test — not a variable that
+happens to be in reach.
+
+`selftest-asks-git-for-the-identity-not-the-shell` fails if the self-test reads `GIT_AUTHOR_NAME` out of
+the agent's environment.
+
+This is the third defect in this self-test of the same shape: a probe that measures the environment it
+runs in rather than the environment the software runs in. The `/bin/sh`-in-the-agent's-sandbox mistake
+and `git: not on PATH` were the first two.
