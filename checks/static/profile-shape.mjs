@@ -265,3 +265,71 @@ export const checks = [
     },
   },
 ];
+
+/**
+ * The in-box self-test is what closes the gap the rest of this suite cannot: every other check reads a
+ * resolved profile or drives the reader on the host, so none of them can tell whether `git` executes,
+ * whether `gh` is admitted, or whether the credential GitHub receives is the one the reader returned.
+ *
+ * These two checks keep the self-test honest in the only way a static check can: it must be wired into
+ * the profile as the agent command (or it never runs), and it must not print a secret (it runs in the
+ * box, but its output goes to a terminal and into whatever the operator pastes into an issue).
+ */
+const selftestChecks = [
+  {
+    id: "selftest-asserts-the-variables-the-profile-provisions",
+    title: "The self-test checks GH_TOKEN and GIT_GITHUB, the names the routes actually provision",
+    why:
+      "A self-test that asks about a variable the profile does not provision passes by never checking " +
+      "anything: it reads an empty string, and the failure it was written for shows up later in a session " +
+      "instead. The names have to be the routes' `secret.env` values, not a copy of them.",
+    kind: "static",
+    run({ root }) {
+      const routes = readFileSync(join(root, "projection", "routes.toml"), "utf8");
+      const provisioned = [...routes.matchAll(/^secret\.env\s*=\s*"([^"]+)"/gm)].map((found) => found[1]);
+      if (provisioned.length === 0) throw new Error("no route provisions a variable, so the self-test checks nothing");
+
+      const script = readFileSync(join(root, "checks", "selftest", "inside-box.sh"), "utf8");
+      /*
+       * Only the variables the self-test can DECIDE something about. A provider key it cannot exercise would
+       * make this check demand a meaningless assertion: reaching a model needs a model name, an API round trip
+       * and a bill, which is what `box-run-resolves-every-route` already covers on the host side. So the rule
+       * is narrower and still real - every variable the self-test reads must be one a route provisions, so a
+       * renamed route cannot leave it reading an empty string and reporting health.
+       */
+      const read = [...script.matchAll(/\$\{?(GH_TOKEN|GIT_GITHUB|LITELLM_API_KEY|OPENROUTER_API_KEY|OPENCODE_GO_PRIVATE_API_KEY)\b/g)]
+        .map((found) => found[1]);
+      if (read.length === 0) throw new Error("the self-test reads no provisioned variable, so it exercises no credential");
+      const unknown = read.filter((name) => !provisioned.includes(name));
+      if (unknown.length > 0) {
+        throw new Error(
+          "the self-test reads " + unknown.join(", ") + ", which no route provisions. It would read an empty " +
+            "string and report a healthy box.",
+        );
+      }
+      return read.length + " route-provisioned variables read by the self-test";
+    },
+  },
+  {
+    id: "selftest-never-prints-a-secret",
+    title: "The self-test prints a length or a first-16 slice, never a credential value",
+    why:
+      "The self-test's output goes to a terminal and, when something is wrong, into a bug report. Printing " +
+      "the value would turn a diagnostic into a disclosure - and the reader it is diagnosing exists to keep " +
+      "that value on the host.",
+    kind: "static",
+    run({ root }) {
+      const script = readFileSync(join(root, "checks", "selftest", "inside-box.sh"), "utf8");
+      // A bare `printf '%s' "$token"` is the disclosure; a `${#token}` or a `cut -c1-N` is not.
+      const offenders = [...script.matchAll(/printf[^\n]*\$\{?(token|GH_TOKEN|GIT_GITHUB)\b[^}\n]*\}?/g)]
+        .map((found) => found[0])
+        .filter((line) => !/#\1/.test(line) && !/cut -c/.test(line));
+      if (offenders.length > 0) {
+        throw new Error("the self-test may print a credential value:\n" + offenders.join("\n"));
+      }
+      return "no credential value is printed";
+    },
+  },
+];
+
+checks.push(...selftestChecks);

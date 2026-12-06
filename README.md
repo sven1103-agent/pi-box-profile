@@ -176,6 +176,44 @@ Anything that launches Box for you passes the profile **by name** in the same wa
 is the profile, not the launcher, so there is nothing to install into an orchestrator beyond the
 name `pi-box-profile`.
 
+## Test it in a box, before trusting a session
+
+Every check in this repository reads a **resolved profile** or drives the reader on the host. None of
+them starts a session, so none of them can tell you whether `git` runs, whether `gh` is admitted, or
+whether the credential GitHub receives is the one the reader returned. Those are the failures you meet
+one relaunch at a time.
+
+`bin/selftest.sh` closes that gap by running the questions **inside a real box**:
+
+```sh
+sh bin/selftest.sh
+```
+
+It installs a **throwaway** profile — same packs, routes, plugin and storage rows as the real one, so
+the same grants and the same credential — replaces only the agent command with
+[`checks/selftest/inside-box.sh`](checks/selftest/inside-box.sh), runs it, and removes the profile.
+Each property prints `PASS` or `FAIL`, and a `FAIL` names the fix:
+
+```
+PASS  git: /opt/homebrew/Cellar/git/2.56.1/bin/git (git version 2.56.1)
+PASS  git identity: sven1103-agent <sven1103-agent@users.noreply.github.com>
+PASS  gh: /opt/homebrew/Cellar/gh/2.106.1/bin/gh (gh version 2.106.1)
+PASS  GH_TOKEN: placeholder present (52 chars, gateway substitutes on the way out)
+PASS  github: authenticated as sven1103-agent
+ALL CHECKS PASSED
+```
+
+The exit status is the number of failed properties. `--print` shows the profile it would run without
+starting anything, and `--keep` leaves the profile installed so you can rerun it by hand.
+
+**It must run from a plain terminal.** A box cannot be created from inside an existing sandbox
+(C1 — Seatbelt does not nest), and the error Box gives names a socket rather than the sandbox, so the
+script checks for this first and says so.
+
+The last line is the one that matters most: `github: authenticated as …` is the only check that proves
+the whole chain — reader, route, gateway, scopes — because it is the only one where the token leaves
+the box and GitHub answers.
+
 ## Make sure it still holds
 
 ```sh
@@ -199,7 +237,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-77 checks: 34 static, 9 render, 8 bootstrap, 17 host, 5 exec, 4 runner. A check's `why` field says what breaks
+79 checks: 36 static, 9 render, 8 bootstrap, 17 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 

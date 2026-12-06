@@ -680,3 +680,42 @@ placeholders."* Nothing needs declaring.
 **What this repository does.** `[agent.env]` sets no route placeholder.
 `merged-does-not-shadow-a-route-placeholder-in-agent-env` fails if one reappears, and it is falsified
 by adding the literal.
+
+---
+
+## 29. The outside checks cannot see the failures an operator meets
+
+Every check in `checks/` reads a **resolved profile** or drives the reader on the host. That is enough
+to prove a profile is well-formed, and it is not enough to prove a session works. The four defects
+found in a row — the missing `@box/gh` pack, the xcselect git shim, the `go-keyring-base64:` wrapper,
+the `[agent.env]` placeholder shadow — were each invisible to a suite that reported 43 passes, and each
+cost an install-and-relaunch cycle to find.
+
+The reason is structural, not a gap in care: `box run` cannot start a workload from inside a sandbox
+(C1), so a suite that runs under one can only reach B0111 and stop. A check that cannot start a session
+cannot test a session.
+
+**What this repository does.** `bin/selftest.sh` builds a **throwaway profile** from the real one —
+same packs, routes, plugin and storage rows, so the same grants and the same credential — and replaces
+only `[agent] command` with `checks/selftest/inside-box.sh`. That script asks the box directly: which
+git binary is on PATH and does it run, is the identity the operator's or the pack's fallback, does `gh`
+start, is the credential a box placeholder rather than a literal, and does `gh api user` authenticate.
+
+It exits with its failure count, and each line names the fix, because the last four rounds each ended
+in a message that named neither the cause nor the repository that owns it.
+
+Two rules a check of this kind has to keep, and both are asserted statically:
+`selftest-asserts-the-variables-the-profile-provisions` (it must read a variable a route actually
+provisions, or it reads an empty string and reports health) and `selftest-never-prints-a-secret` (its
+output goes to a terminal and then into a bug report, so it prints a length or a first-16 slice).
+
+**Ordering matters too.** The script must be copied outside the checkout before Box will run it:
+
+```console
+box: error: `/.../checks/selftest/inside-box.sh` lies under the write grant `[agent]`, so the workload
+            can replace it
+```
+
+Box is right: the project is the agent's write grant, so a command inside it is a command the workload
+can swap between the integrity check and the launch. The copy lives in
+`~/.local/share/pi-box-profile/`, for the same reason the keychain reader lives in `~/.local/bin`.
