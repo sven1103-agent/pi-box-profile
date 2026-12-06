@@ -16,8 +16,8 @@
  * `box-run-resolves-every-route` fail with B0113 naming that reference.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { skipUnlessPi, skipUnlessStaged, scratchHome } from "./merged.mjs";
 import { stagingPaths } from "../prepare.mjs";
@@ -93,6 +93,53 @@ export const checks = [
       const file = keychainFile();
       if (!file.startsWith("/")) throw new Error("the keychain file " + file + " is not absolute");
       return "reader names " + file;
+    },
+  },
+  {
+    id: "reader-unwraps-a-go-keyring-item-and-leaves-plaintext-alone",
+    title: "A go-keyring-base64 item is decoded, and a plaintext item passes through byte for byte",
+    why:
+      "`gh auth login` on macOS stores its token as `go-keyring-base64:<base64 of the token>` and decodes " +
+      "that itself, inside gh's own process on the host. A secret source that hands Box the raw item therefore " +
+      "sends `Authorization: token go-keyring-base64:Z2hvX2...` to github.com - a 401 in a run whose routes, " +
+      "item and scopes are all correct, measured from a real session that concluded the token was not set up. " +
+      "The other half matters as much: provider keys are stored as plaintext, so a reader that decoded " +
+      "everything would corrupt them.",
+    kind: "host",
+    run(context) {
+      /*
+       * Driven through a stand-in `security`, because the property is the READER's and must hold on a machine
+       * with no gh login at all. The reader already supports exactly this through KC_SECURITY_UNDER_TEST.
+       */
+      const token = "gho_abcdefghijklmnopqrstuvwxyz0123456789";
+      const wrapped = "go-keyring-base64:" + Buffer.from(token).toString("base64");
+      const run = (value) => {
+        const dir = mkdtempSync(join(tmpdir(), "kc-reader-"));
+        try {
+          const stub = join(dir, "security");
+          writeFileSync(stub, "#!/bin/sh\nprintf '%s\\n' \"" + value + "\"\n", { mode: 0o755 });
+          return execFileSync(reader(context), ["some-service"], {
+            encoding: "utf8",
+            env: { ...process.env, KC_SECURITY_UNDER_TEST: stub },
+            stdio: ["ignore", "pipe", "pipe"],
+          }).trim();
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      };
+
+      const unwrapped = run(wrapped);
+      if (unwrapped !== token) {
+        throw new Error(
+          "the reader returned " + JSON.stringify(unwrapped.slice(0, 24)) + " for a go-keyring item instead of the " +
+            "decoded token. Box would send that wrapper to github.com and get a 401 that names no cause.",
+        );
+      }
+      const plain = run(token);
+      if (plain !== token) {
+        throw new Error("the reader altered a plaintext item, which is how every provider key is stored");
+      }
+      return "go-keyring unwrapped, plaintext untouched";
     },
   },
   {

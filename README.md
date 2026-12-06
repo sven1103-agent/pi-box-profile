@@ -199,7 +199,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-75 checks: 34 static, 9 render, 8 bootstrap, 15 host, 5 exec, 4 runner. A check's `why` field says what breaks
+77 checks: 34 static, 9 render, 8 bootstrap, 17 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -252,6 +252,12 @@ into any file here.
 `packs`: without it there is no `[tool.gh]` table and therefore no spawn permit, and every `gh` call is
 refused with `No permit policy matched` — which reads as a policy that needs widening rather than as a
 pack that is missing.
+
+**The token is wrapped.** `gh auth login` stores `go-keyring-base64:<base64>`, so the keychain reader
+decodes it before Box sees it — otherwise the box sends the wrapper and gets a 401. Provider keys are
+plaintext and pass through untouched. Do **not** write `GH_TOKEN` or `GIT_GITHUB` into `[agent.env]`:
+a literal there replaces the placeholder Box provisions across the whole box, and the gateway then gets
+a literal string instead of a token.
 
 What this does *not* give you: SSH transport into the box, and commit **signing**. Signing needs the
 key file itself (`user.signingkey` names `~/.agent/ssh/...`), which is a read grant a profile cannot

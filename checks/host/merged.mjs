@@ -406,6 +406,50 @@ export const checks = [
     },
   },
   {
+    id: "merged-does-not-shadow-a-route-placeholder-in-agent-env",
+    title: "[agent.env] sets no variable that a route holds a placeholder in",
+    why:
+      "Box puts a placeholder for each route's credential into the whole box - the agent, every tool, every " +
+      "stdio MCP server and the Shell - and the gateway swaps the real one in on the way out. `[agent.env]` is " +
+      "a LITERAL table, so a value written there REPLACES the placeholder rather than describing it: measured, " +
+      "`GH_TOKEN = \"PLACEHOLDER\"` reaches the workload verbatim, and the gateway then finds no placeholder to " +
+      "substitute and sends the literal to github.com. `${GH_TOKEN}` is worse - it is passed through unexpanded, " +
+      "Measured both. So a well-meant line meant to 'declare' the variable defeats the route silently, and the " +
+      "failure is a 401 that names no cause.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const data = resolved(context);
+      if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
+      const env = data.box_toml?.agent?.env ?? {};
+      const egress = data.box_toml?.egress ?? {};
+
+      const held = new Map();
+      for (const [name, route] of Object.entries(egress)) {
+        const variable = route?.secret?.env;
+        if (typeof variable === "string") held.set(variable, name);
+      }
+      if (held.size === 0) {
+        throw new Error("no route holds a placeholder in any variable, so this check would prove nothing");
+      }
+
+      const offenders = [];
+      for (const [variable, route] of held) {
+        if (Object.hasOwn(env, variable)) {
+          offenders.push(
+            "[agent.env] sets " + variable + " = " + JSON.stringify(env[variable]) + ", and route " + route +
+              " holds its placeholder in that variable. A literal there replaces the placeholder, so the gateway " +
+              "has nothing to substitute and sends the literal itself.",
+          );
+        }
+      }
+      if (offenders.length > 0) {
+        throw new Error(offenders.join("\n") + "\nRemove the line: Box provisions the placeholder across the whole box.");
+      }
+      return held.size + " route placeholders, none shadowed by [agent.env]";
+    },
+  },
+  {
     id: "merged-every-tool-the-routes-need-can-actually-run",
     title: "git and gh each have a [tool] table AND a shell:spawn permit, so the box will start them",
     why:

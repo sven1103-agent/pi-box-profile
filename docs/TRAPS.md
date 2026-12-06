@@ -627,3 +627,56 @@ does not start.
 
 The durable fix is `brew install git`, so the pack resolves `/opt/homebrew/...` and the shell's
 `PATH` no longer reaches the shim first. That is a host change and is left to the operator.
+
+## 27. `gh auth login` stores a `go-keyring-base64:` wrapper, not a token
+
+A route reading the item `gh:github.com` gets this, not a token:
+
+```console
+$ security find-generic-password -ws 'gh:github.com' ~/.agent/agent.keychain-db
+go-keyring-base64:Z2hvX2Jzd0d3N3AyUHFmb3ZEY2luN0ZCdmlYNWFWSnNmMERCOWtQ
+```
+
+gh decodes that itself, inside its own process on the host — so on the host nothing looks wrong:
+
+```console
+$ GH_CONFIG_DIR=~/.agent/gh gh auth status
+  ✓ Logged in to github.com account sven1103-agent (keyring)
+```
+
+A secret source that hands the raw item to Box therefore sends
+`Authorization: token go-keyring-base64:Z2hvX2...` to github.com. The answer is a 401, in a run whose
+routes, keychain item and token scopes are all correct, so it reads as a token that was never set up.
+
+**What this repository does.** `plugin/keychain/keychain-secret` decodes the wrapper before printing,
+and only that prefix. Provider keys are plaintext and pass through byte for byte — the reader must not
+decode everything, or every provider key breaks instead. Both halves are asserted by
+`reader-unwraps-a-go-keyring-item-and-leaves-plaintext-alone`, which drives the reader through a
+stand-in `security` so the property holds on a machine with no gh login.
+
+## 28. `[agent.env]` REPLACES a route's placeholder, so "declaring" the variable breaks the route
+
+Box puts a placeholder for every route's credential into the whole box, and swaps the real one in on
+the way out. `[agent.env]` is a literal table, and a literal wins. Measured both spellings:
+
+```toml
+[agent.env]
+GH_TOKEN = "PLACEHOLDER"    # reaches the workload verbatim; the gateway then has no placeholder to swap
+GH_TOKEN = "${GH_TOKEN}"    # passes through unexpanded
+```
+
+`{ from = "env:GH_TOKEN" }` is refused outright, and the message is the useful one:
+
+```console
+box: error: `agent.env.GH_TOKEN` would give the workload the host's `GH_TOKEN`,
+            which a route or a server names as its credential
+```
+
+So the well-meant line "declare the variable so the agent can use it" defeats the route silently, and
+the failure is a 401 that names neither the line nor the route. Box's own words: *"Every process in the
+box can use every route… the agent, each tool, each stdio MCP server, and the Shell… get the same
+placeholders."* Nothing needs declaring.
+
+**What this repository does.** `[agent.env]` sets no route placeholder.
+`merged-does-not-shadow-a-route-placeholder-in-agent-env` fails if one reappears, and it is falsified
+by adding the literal.

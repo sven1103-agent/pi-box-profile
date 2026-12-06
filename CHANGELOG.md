@@ -26,6 +26,8 @@ One line per change, and the issue number when one exists.
 - The check suite strips `node_modules/.bin` from the PATH it hands Box, so `npm run check:host` and a
   plain `node` run agree.
 - The `@box/gh` pack is listed, without which every `gh` call is refused as "No permit policy matched".
+- The keychain reader decodes the `go-keyring-base64:` wrapper that `gh auth login` stores, so the box
+  sends a real token to github.com instead of the wrapper.
 - Thinking levels above `off`, and the real context windows, by stating them per model in the projection.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.
