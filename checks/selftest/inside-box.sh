@@ -71,19 +71,26 @@ esac
 # Read the file the storage row copies in, then confirm git actually uses it. Both matter: a missing
 # global config is NOT an error to git, so it falls back to the pack's `Box Workload
 # <workload@example.invalid>`, which is a valid commit by a wrong author.
-# git reads it through git itself, so ask git rather than guessing the path: the file lives in the
-# GIT TOOL's storage, not the agent's, and a self-test that hardcoded the agent path re-failed on every
-# correct profile.
-config=$(via_shell 'git config --global --list --show-origin' | sed -n 's/^file:\([^[:space:]]*\)[[:space:]].*/\1/p' | head -1)
-if [ -r "$config" ]; then
-    name=$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*//p' "$config" | head -1)
-    if [ -n "$name" ]; then
-        pass "git identity file: $config names '$name'"
+# Report FACTS, not a conclusion. The previous version derived a path and reported one sentence, which
+# cost two rounds: it could not distinguish "the row never copied" from "the file is there and git
+# cannot see it". These three lines name the variable, the folder and its contents, so the next reader
+# does not have to guess which of them is wrong.
+cfg_var=$(via_shell 'printf %s "$GIT_CONFIG_GLOBAL"')
+if [ -n "$cfg_var" ]; then
+    pass "git config variable: GIT_CONFIG_GLOBAL=$cfg_var"
+else
+    fail "git config variable: GIT_CONFIG_GLOBAL is unset in the git tool's environment, so git reads no global config whatever the profile says"
+fi
+
+cfg_dir=$(dirname "$cfg_var" 2>/dev/null)
+if [ -d "$cfg_dir" ]; then
+    if [ -f "$cfg_var" ]; then
+        pass "git config file: present, $(wc -c <"$cfg_var" | tr -d ' ') bytes"
     else
-        fail "git identity file: $config is readable and holds no user name, so the copy arrived empty or the source has no [user] section"
+        fail "git config file: $cfg_dir exists but holds no $(basename "$cfg_var"). The [[tool.git.storage.files]] row did not produce its copy - check that ~/.agent/gitconfig exists on the host and that the keychain plugin's [protect] list does not cover it."
     fi
 else
-    fail "git identity file: git names no readable global config. The copy targets the git tool's storage; check the [[tool.git.storage.files]] row, its [tool.git.filesystem] read grant, and the keychain plugin's [protect] list."
+    fail "git config folder: $cfg_dir does not exist, so the tool storage was never created. Check [tool.git.storage] directories = [\"config\"]."
 fi
 
 user_name=$(via_shell 'git config --global user.name')

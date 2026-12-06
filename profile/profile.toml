@@ -135,36 +135,31 @@ deny_write = [
 # Measured from a real session, which is also how long that had been true without being reported: a
 # commit still succeeds under the pack's fallback author.
 #
-# So the copy target is a tool storage directory (see [tool.git.storage] below), and `storage.config`
-# names it. The tool's own [tool.git.filesystem] read entry is what grants it.
-# --- THE GIT TOOL'S OWN STORAGE -----------------------------------------------------------
+# So the copy goes into the agent's storage and the GIT TOOL is granted a read on it - see
+# [tool.git.filesystem] below, which is the half that was missing.
+# --- WHERE THE GIT TOOL READS IT ---------------------------------------------------------
 #
-# A tool's storage is `.../default/tool/<tool>/<dir>/`, which the AGENT cannot reach and the tool
-# reaches only through its own `read` and `write` entries. That is what makes it the right home for a
-# config the git tool must read and the agent has no reason to write.
+# The config is copied into the AGENT's storage, and the GIT TOOL is granted a read on that folder.
+# Both halves are needed and the second is the one that was missing: `git` runs as a tool in its own
+# sandbox, which reaches only what `[tool.git.filesystem]` lists, so a file in the agent's directory is
+# invisible to it. Measured: `git config --global user.name` answering
+# `fatal: unable to access '.../agent/pi/gitconfig': Operation not permitted`.
 #
-# `mode = "copy"` is required here: a tool's row states its mode, and Box refuses the row without one
-# - measured, "`tool.git.storage.files[0]` needs `mode`". The agent-side rows take no mode because
-# "copy" is their default.
+# A TOOL'S OWN STORAGE WOULD BE THE OBVIOUS HOME AND IS NOT AVAILABLE HERE. `[tool.<name>.storage]` is
+# documented as part of a tool table's full form, but this profile may not hold it: Box's CLI drops the
+# table, so `box.toml` carries no `[tool.git.storage]`, nothing creates the folder, and the copy row's
+# target then never materialises - measured, with `git` reporting no global config at all. A tool's
+# storage belongs to a PACK. So the row goes in [storage] and the grant here does the rest.
 #
-# The source is `~/.agent/gitconfig`, which is neither the box home nor the workspace, so Box copies it.
-# It was refused for a while anyway because the keychain plugin protected that whole folder; the
-# plugin now protects its database file instead, which is all it needs.
-[tool.git.storage]
-directories = ["config"]
-
-[[tool.git.storage.files]]
-source = "${{ home }}/.agent/gitconfig"
-target = "config/gitconfig"
-mode = "copy"
-optional = true
-sync = true
+# The grant names `${{ storage.pi }}`, the folder the copy lands in. Box drops a grant naming a path
+# that does not exist on the host, and prints `dropped ... not on this host` - which is correct
+# behaviour and looks exactly like a missing grant.
 
 [tool.git.filesystem]
-read = ["${{ storage.config }}"]
+read = ["${{ storage.pi }}"]
 
 [tool.git.env]
-GIT_CONFIG_GLOBAL = "${{ storage.config }}/gitconfig"
+GIT_CONFIG_GLOBAL = "${{ storage.pi }}/gitconfig"
 GIT_CONFIG_SYSTEM = "/dev/null"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
@@ -262,6 +257,19 @@ keep = [
 [[storage.files]]
 source = "${{ home }}/.pi/agent/mcp.json"
 target = "pi/mcp.json"
+optional = true
+sync = true
+
+# The agent's git identity, copied from the host's agent root so a boxed commit is authored by the same
+# person as a host one. The target is the agent's storage because that is a directory [storage] may
+# write to; the GIT TOOL's read grant on the same folder (see [tool.git.filesystem] above) is what
+# makes it visible to the program that needs it.
+#
+# `optional = true` keeps a machine without the file starting: git then takes the pack's fallback
+# identity, which is the old behaviour rather than a failure.
+[[storage.files]]
+source = "${{ home }}/.agent/gitconfig"
+target = "pi/gitconfig"
 optional = true
 sync = true
 

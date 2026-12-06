@@ -359,9 +359,15 @@ export const checks = [
         );
       }
 
-      const folder = target.slice(0, target.lastIndexOf("/"));
+      /*
+       * The GIT TOOL must be granted the folder the copy lands in. Matched on the resolved storage path
+       * rather than on a `${{ storage.pi }}` spelling, because Box resolves the placeholder and drops a
+       * grant whose path is absent on the host (`dropped ... not on this host`) - which is correct
+       * behaviour and looks exactly like a missing grant.
+       */
+      const folder = String(global).slice(0, String(global).lastIndexOf("/"));
       const toolRead = data?.box_toml?.tool?.git?.filesystem?.read ?? [];
-      const granted = toolRead.some((entry) => String(entry).endsWith("/" + folder) || String(entry).endsWith(folder));
+      const granted = toolRead.some((entry) => String(entry) === folder || String(entry) === folder.replace(/^\/private/, ""));
       if (!granted) {
         throw new Error(
           "[tool.git.filesystem] read does not reach " + folder + ", so the git TOOL cannot read the config " +
