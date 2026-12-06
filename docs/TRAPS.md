@@ -938,33 +938,31 @@ and `git: not on PATH` were the first two.
 
 ---
 
-## 36. `git var` answers with a refusal, not an empty string
+## 36. A formatter can lose the error it is meant to report
 
-A self-test failure read:
+One in-box run printed `PASS  gh:` with no version immediately after matching the version's
+`gh version ` prefix. The value was present; a separate `head` invocation in the agent handled
+printing it. The same run said `git printed nothing` after formatting the captured error through
+`head` and `tr`. That line did not establish whether Git wrote an error.
 
-```
-FAIL  git identity: 'git var GIT_AUTHOR_IDENT' returned '', which names no author
-```
-
-Nothing was empty. With no identity configured, git prints a multi-line refusal to **stdout**:
+Git can write the identity refusal entirely to standard error. Measured with `tmp` set to an empty
+temporary directory, running outside any repository:
 
 ```console
-$ GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git var GIT_AUTHOR_IDENT
+$ env -i HOME="$tmp" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -c user.useConfigOnly=true var GIT_AUTHOR_IDENT >out 2>err
+$ echo $?
+128
+$ wc -c out err
+       0 out
+     316 err
+     316 total
+$ head -1 err
 Author identity unknown
-
-*** Please tell me who you are.
 ```
 
-The message was a `case` pattern that only accepted `*<*>*`, and its failure branch described the result
-as `''` — so the reader was sent looking for an empty variable while the evidence sat in the output that
-had been discarded.
-
-**What this repository does.** The failure branch quotes git's first lines verbatim
-(`Its own words: ...`), because a diagnostic that replaces evidence with a category costs a round of
-guessing. `selftest-asks-git-for-the-identity-not-the-shell` fails if the quote is dropped.
-
-Two smaller traps in the same line, both worth knowing:
-
-- **`git var` writes to stdout on failure**, so `2>/dev/null` would have hidden it entirely.
-- **`$?` after a function call is the function's status.** `via_shell` is a shell function, so the exit
-  code has to be captured immediately after the assignment, not after anything else.
+**What this repository does.** The self-test merges the streams inside the Box shell, saves the status
+immediately and uses Bash built-ins to format output. On a failed author lookup it also asks Git
+which identity settings are visible and retries one lookup with explicit identity options. That retry
+is a diagnostic, not a pass or a change to the profile. The fixture in `checks/static/profile-shape.mjs`
+reproduces the lost formatting with no `head` or `tr` on `PATH`.

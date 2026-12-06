@@ -11,8 +11,9 @@
  *
  * Falsification: move `plugins` below `[profile]` and watch this fail.
  */
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /** Keys TOML treats as bare. Everything else in a profile is inside a table. */
@@ -276,44 +277,63 @@ export const checks = [
  * the profile as the agent command (or it never runs), and it must not print a secret (it runs in the
  * box, but its output goes to a terminal and into whatever the operator pastes into an issue).
  */
-const selftestChecks = [  {
+const selftestChecks = [
+  {
     id: "selftest-asks-git-for-the-identity-not-the-shell",
-    title: "The self-test reads the author from git var GIT_AUTHOR_IDENT, not from the shell's environment",
+    title: "The self-test reports git's identity and errors without agent-side utilities",
     why:
-      "Reading `$GIT_AUTHOR_NAME` inside the self-test reported `unset` on a profile where the value was " +
-      "present the whole time: it lives in the GIT TOOL's environment and the self-test runs in the AGENT's, " +
-      "which are different environments. Only the program that makes the commit can say what the commit will " +
-      "carry, so the question has to be asked of git - `git var GIT_AUTHOR_IDENT` - through the box shell, " +
-      "which is what puts it in the tool's sandbox.",
+      "A real run printed `PASS gh:` without the version and `git printed nothing` after git exited 128. " +
+      "Even a captured message is lost when an external formatter cannot execute in the agent. " +
+      "Falsification: restore `head`/`tr` in the formatters or accept any angle-bracket identity before " +
+      "checking for the pack's fallback; the mock run fails without Box or a model.",
     kind: "static",
     run({ root }) {
-      const script = readFileSync(join(root, "checks", "selftest", "inside-box.sh"), "utf8");
-      if (!/git var GIT_AUTHOR_IDENT/.test(script)) {
-        throw new Error(
-          "the self-test does not ask git for the author identity, so it can only report the agent's " +
-            "environment - which is not where a tool's variables live. Measured: that reports `GIT_AUTHOR_NAME " +
-            "is unset` on a working profile.",
-        );
+      const tmp = mkdtempSync(join(tmpdir(), "pi-box-selftest-check-"));
+      const shell = join(tmp, "box-shell");
+      try {
+        writeFileSync(shell, `#!/bin/bash
+case $2 in
+    'git --version 2>&1') printf 'git version test\\n' ;;
+    'git var GIT_AUTHOR_IDENT 2>&1')
+        case $FIXTURE in
+            good) printf 'Test Operator <operator@example.invalid> 1 +0000\\n' ;;
+            fallback) printf 'Box Workload <workload@example.invalid> 1 +0000\\n' ;;
+            failed) printf 'Author identity unknown\\nfatal: fixture failure\\n' >&2; exit 128 ;;
+        esac ;;
+    'git config --get-regexp '*' 2>&1') exit 1 ;;
+    'git -c user.name=Selftest '*' 2>&1') printf 'Selftest <selftest@example.invalid> 1 +0000\\n' ;;
+    'gh --version 2>&1') printf 'gh version test\\nsecond line\\n' ;;
+    'gh api user --jq .login 2>&1') printf 'fixture-user\\n' ;;
+    *) printf 'unexpected box shell command: %s\\n' "$2" >&2; exit 125 ;;
+esac
+`, { mode: 0o700 });
+        for (const [fixture, status, expected] of [
+          ["good", 0, "PASS  git identity: Test Operator <operator@example.invalid>"],
+          ["fallback", 1, "FAIL  git identity: git returned the pack's placeholder"],
+          ["failed", 1, "exit 128: Author identity unknown; fatal: fixture failure"],
+        ]) {
+          const result = spawnSync("/bin/bash", [join(root, "checks", "selftest", "inside-box.sh")], {
+            encoding: "utf8",
+            env: {
+              PATH: tmp, BOX_SHELL_PATH: shell, GH_TOKEN: "strands_box_fixture", FIXTURE: fixture,
+              GIT_AUTHOR_NAME: "not the tool's identity",
+            },
+            timeout: 10_000,
+          });
+          if (result.error) throw result.error;
+          const output = result.stdout ?? "";
+          if (result.status !== status || !output.includes(expected) || !/^PASS  gh: gh version test$/m.test(output)) {
+            throw new Error(`${fixture}: expected exit ${status} and ${expected}; got ${result.status}\n${output}${result.stderr}`);
+          }
+          if (fixture === "failed" && (!output.includes("user config (exit 1: no output)") ||
+            !output.includes("explicit identity control (exit 0: Selftest <selftest@example.invalid>"))) {
+            throw new Error("the identity failure needs both controls on its FAIL line:\n" + output);
+          }
+        }
+        return "normal identity passes, fallback fails, and git's error and controls survive without head or tr";
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
       }
-      /*
-       * The failure must report git's own words, not a category. An earlier version matched `<...>` and then
-       * described a mismatch as "returned ''", which was false: git prints a multi-line refusal when it has
-       * no identity, and dropping it sent the reader looking for an empty variable that was never empty.
-       */
-      if (!/Its own words/.test(script)) {
-        throw new Error(
-          "the self-test's identity failure does not quote git's own output, so a failure reports a category " +
-            "instead of the evidence - which is how 'returned \'\'' was printed about a message that existed",
-        );
-      }
-      const shellRead = [...script.matchAll(/^\s*\w+=\$\{?(GIT_AUTHOR_NAME|GIT_COMMITTER_NAME)\b/gm)];
-      if (shellRead.length > 0) {
-        throw new Error(
-          "the self-test reads " + shellRead[0][1] + " from the agent's environment. It lives in the git " +
-            "tool's, so that read reports a failure that is not there.",
-        );
-      }
-      return "identity is asked of git, through the box shell, and a failure quotes git";
     },
   },
   {
@@ -458,7 +478,7 @@ const selftestChecks = [  {
   },
   {
     id: "selftest-never-prints-a-secret",
-    title: "The self-test prints a length or a first-16 slice, never a credential value",
+    title: "The self-test prints placeholder length, never any part of a credential value",
     why:
       "The self-test's output goes to a terminal and, when something is wrong, into a bug report. Printing " +
       "the value would turn a diagnostic into a disclosure - and the reader it is diagnosing exists to keep " +
@@ -466,10 +486,8 @@ const selftestChecks = [  {
     kind: "static",
     run({ root }) {
       const script = readFileSync(join(root, "checks", "selftest", "inside-box.sh"), "utf8");
-      // A bare `printf '%s' "$token"` is the disclosure; a `${#token}` or a `cut -c1-N` is not.
-      const offenders = [...script.matchAll(/printf[^\n]*\$\{?(token|GH_TOKEN|GIT_GITHUB)\b[^}\n]*\}?/g)]
-        .map((found) => found[0])
-        .filter((line) => !/#\1/.test(line) && !/cut -c/.test(line));
+      const offenders = [...script.matchAll(/(?:printf|pass|fail)[^\n]*\$\{?(token|GH_TOKEN|GIT_GITHUB)\b[^}\n]*\}?/g)]
+        .map((found) => found[0]);
       if (offenders.length > 0) {
         throw new Error("the self-test may print a credential value:\n" + offenders.join("\n"));
       }

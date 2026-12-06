@@ -38,14 +38,28 @@ else
     fail "box shell: BOX_SHELL_PATH is '${shell:-unset}' or not executable, so no tool can be reached. @box/pi sets it; a profile that overrides [agent] command loses it."
 fi
 
-# Runs a command the way a session does: through the box's Shell, so policy decides and a tool runs in
-# its own sandbox. Falls back to a direct call only to produce a clearer failure.
+# Merge stderr in the Box shell too, before it sends the result back to Bash.
 via_shell() {
     if [ -n "$shell" ] && [ -x "$shell" ]; then
-        "$shell" -c "$1" 2>&1
+        "$shell" -c "$1 2>&1" 2>&1
     else
         printf 'no box shell\n'
+        return 127
     fi
+}
+
+# The agent lacks direct exec grants on head and tr. They can erase good output as well as errors.
+first_line() { printf '%s' "${1%%$'\n'*}"; }
+diagnostic() {
+    local single_line=${1//$'\n'/; }
+    printf '%s' "${single_line:0:500}"
+}
+
+git_probe() {
+    local output status
+    output=$(via_shell "$1")
+    status=$?
+    printf 'exit %s: %s' "$status" "$(diagnostic "${output:-no output}")"
 }
 
 # --- git ---------------------------------------------------------------------------------
@@ -54,47 +68,29 @@ via_shell() {
 # libxcselect and picks a toolchain at run time, so it answers `--version` on the host and dies under
 # the sandbox with `rosetta error: Failed to open libRosettaRuntime`.
 git_version=$(via_shell 'git --version')
-case $git_version in
-    'git version '*)
-        pass "git: $git_version"
-        ;;
-    '')
-        fail "git: 'git --version' through the box shell printed nothing, so the tool did not start. Check the [tool.git] spawn permit."
-        ;;
-    *)
-        fail "git: 'git --version' through the box shell returned '$(printf '%s' "$git_version" | head -1)'. Install it (brew install git), or its spawn permit is missing."
-        ;;
-esac
+git_status=$?
+if [ "$git_status" -eq 0 ] && [[ $git_version == 'git version '* ]]; then
+    pass "git: $(first_line "$git_version")"
 
-# --- git identity ------------------------------------------------------------------------
-#
-# Read the file the storage row copies in, then confirm git actually uses it. Both matter: a missing
-# global config is NOT an error to git, so it falls back to the pack's `Box Workload
-# <workload@example.invalid>`, which is a valid commit by a wrong author.
-# The author a commit will actually carry, asked of GIT ITSELF.
-#
-# Reading `$GIT_AUTHOR_NAME` here is wrong twice over: the variable lives in the GIT TOOL's environment
-# and this script runs in the AGENT's, and even a shell that inherits the tool's table is a third
-# environment. Only the program that makes the commit can say what the commit will carry.
-#
-# When it cannot, git exits 128 and writes its refusal to STDERR, which the box shell does not always
-# forward - so the first version of this line printed "Its own words:" and then nothing at all. The
-# fallback is therefore git's exit code, which is unambiguous: 128 is "I ran and refused".
-identity=$(via_shell 'git var GIT_AUTHOR_IDENT')
-status=$?
-case $identity in
-    *'<'*'>'*)
-        pass "git identity: $(printf '%s' "$identity" | head -1)"
-        ;;
-    *'Box Workload <workload@example.invalid>'*)
-        fail "git identity: a commit would be authored by the pack's 'Box Workload <workload@example.invalid>'. bin/render.mjs reads the operator's git config --global; an unset value there means no [user] section on the host."
-        ;;
-    *)
-        detail=$(printf '%s' "$identity" | head -3 | tr '\n' ' ')
-        [ -n "$detail" ] || detail="git printed nothing"
-        fail "git identity: git will not author a commit (exit $status; $detail). The [tool.git.env] identity did not reach the tool, or git cannot read it - check [tool.git.env] in the profile."
-        ;;
-esac
+    # Ask the program, not the agent's environment. If author lookup fails, the config query
+    # distinguishes an absent identity from a fatal config error. The per-call override tests
+    # whether git still fails with explicit settings, without changing the tool's spawn command.
+    identity=$(via_shell 'git var GIT_AUTHOR_IDENT')
+    status=$?
+    author=$(first_line "$identity")
+    ident_format='^.+ <[^<>]+> [0-9]+ [+-][0-9]{4}$'
+    if [ "$status" -eq 0 ] && [[ $author == *'<workload@example.invalid>'* ]]; then
+        fail "git identity: git returned the pack's placeholder: $author"
+    elif [ "$status" -eq 0 ] && [[ $author =~ $ident_format ]]; then
+        pass "git identity: $author"
+    else
+        config=$(git_probe "git config --get-regexp '^user[.](name|email)$'")
+        override=$(git_probe 'git -c user.name=Selftest -c user.email=selftest@example.invalid var GIT_AUTHOR_IDENT')
+        fail "git identity: baseline (exit $status: $(diagnostic "${identity:-no output}")); user config ($config); explicit identity control ($override)"
+    fi
+else
+    fail "git: 'git --version' failed (exit $git_status: $(diagnostic "${git_version:-no output}")); identity not checked"
+fi
 
 # --- gh ----------------------------------------------------------------------------------
 #
@@ -103,10 +99,10 @@ esac
 gh_version=$(via_shell 'gh --version')
 case $gh_version in
     'gh version '*)
-        pass "gh: $(printf '%s' "$gh_version" | head -1)"
+        pass "gh: $(first_line "$gh_version")"
         ;;
     *)
-        fail "gh: 'gh --version' through the box shell returned '$(printf '%s' "$gh_version" | head -1)'. Add @box/gh to packs, which creates the tool table and its spawn permit."
+        fail "gh: 'gh --version' through the box shell returned '$(first_line "$gh_version")'. Add @box/gh to packs, which creates the tool table and its spawn permit."
         ;;
 esac
 
@@ -124,7 +120,7 @@ case $token in
         pass "GH_TOKEN: placeholder present (${#token} chars, gateway substitutes on the way out)"
         ;;
     *)
-        fail "GH_TOKEN: holds '$(printf '%s' "$token" | cut -c1-16)...', which is not a box placeholder. A literal in [agent.env] REPLACES the placeholder and defeats the route."
+        fail "GH_TOKEN: not a box placeholder. A literal in [agent.env] replaces the placeholder and defeats the route."
         ;;
 esac
 
@@ -141,7 +137,7 @@ case $gh_version in
                 fail "github: 'gh api user' returned nothing. A 401 means the token the reader returned is wrong; a 403 means it lacks scope."
                 ;;
             *[Ee]rror* | *denied* | *401* | *403*)
-                fail "github: 'gh api user' failed: $(printf '%s' "$login" | head -2 | tr '\n' ' ')"
+                fail "github: 'gh api user' failed: $(diagnostic "$login")"
                 ;;
             *)
                 pass "github: authenticated as $login"

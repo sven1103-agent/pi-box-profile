@@ -35,4 +35,8 @@ One line per change, and the issue number when one exists.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.
 
+### Fixed
+
+- The in-box self-test preserves Git's error output, rejects the placeholder identity, and reports which identity settings Git can read.
+
 [#1]: https://github.com/sven1103-agent/pi-box-profile/issues/1
