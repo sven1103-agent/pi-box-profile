@@ -276,7 +276,38 @@ export const checks = [
  * the profile as the agent command (or it never runs), and it must not print a secret (it runs in the
  * box, but its output goes to a terminal and into whatever the operator pastes into an issue).
  */
-const selftestChecks = [
+const selftestChecks = [  {
+    id: "selftest-reaches-tools-through-the-box-shell",
+    title: "The self-test runs git and gh through BOX_SHELL_PATH, not directly",
+    why:
+      "Measured on a real run: the self-test reported `git: not on PATH` and `gh: not on PATH` on a box " +
+      "whose disclosure listed a correct [tool.git] and [tool.gh] with valid spawn permits. Both readings " +
+      "were true and the conclusion was wrong - git does not run in the AGENT's sandbox and is not on the " +
+      "agent's PATH; Box resolves a bare name and runs it in that tool's own sandbox, and what resolves it " +
+      "is Box's Shell. Calling git directly therefore tests a path no session takes, and a self-test that " +
+      "does it reports four failures that are not real.",
+    kind: "static",
+    run({ root }) {
+      const script = readFileSync(join(root, "checks", "selftest", "inside-box.sh"), "utf8");
+      if (!/BOX_SHELL_PATH/.test(script)) {
+        throw new Error(
+          "the self-test never reads BOX_SHELL_PATH, so it runs tools in the agent's sandbox rather than " +
+            "each tool's own. Measured: that reports `git: not on PATH` on a working box.",
+        );
+      }
+      // Every tool invocation has to go through the helper that uses it.
+      const direct = [...script.matchAll(/^\s*(git|gh) --version/gm)].map((found) => found[1]);
+      if (direct.length > 0) {
+        throw new Error(
+          "the self-test calls " + direct.join(" and ") + " directly. A tool is reachable only through the " +
+            "box's Shell, which is what a session's bash tool uses.",
+        );
+      }
+      if (!/via_shell/.test(script)) throw new Error("the self-test has no via_shell helper to route tools through");
+      return "tools are reached through BOX_SHELL_PATH";
+    },
+  },
+
   {
     id: "selftest-profile-can-actually-execute-its-command",
     title: "The throwaway profile grants exec on /bin/bash, and names a real binary rather than /bin/sh",

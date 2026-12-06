@@ -758,3 +758,35 @@ shell features, so a real binary plus a grant is enough.
 
 `selftest-profile-can-actually-execute-its-command` fails if either half is dropped. Both halves were
 found by running the self-test, not by reading it.
+
+---
+
+## 31. A tool does not run in the agent's sandbox, and is not on the agent's PATH
+
+The self-test's first version called `git --version` directly and reported, on a real run:
+
+```
+FAIL  git: not on PATH. Install it (brew install git) so @box/git resolves a real binary.
+FAIL  gh: not on PATH. Add @box/gh to packs
+```
+
+Both were true, and the conclusions were wrong. The same run's disclosure listed `[tool.git]` at
+`/opt/homebrew/Cellar/git/2.56.1/bin/git` and `[tool.gh]` at `.../gh/2.106.1/bin/gh`, each with a
+valid spawn permit. The cause is structural:
+
+- **The agent's PATH is `/usr/bin:/bin`, and its `read` list does not include `/usr/bin`.** Measured
+  from the resolved `box_toml`.
+- **A bare program name is resolved and run by Box's Shell**, in that tool's own sandbox — not by the
+  agent, and not in the agent's sandbox. `shell:spawn` is decided once per program, and the program
+  runs under its `[tool.<name>]` table.
+- That is why pi's bash tool is `$BOX_SHELL_PATH`: `@box/pi` says the box cannot run `/bin/bash`
+  directly, so pi's shell goes through the pack's alias, and every tool call with it.
+
+**Consequence for anything that measures a box.** A probe that runs beside the agent tests something
+no session does. The only faithful measurement is `$BOX_SHELL_PATH -c '<command>'`, which is exactly
+what a session's bash tool issues. `selftest-reaches-tools-through-the-box-shell` fails if the
+self-test calls a tool directly, or stops reading `BOX_SHELL_PATH`.
+
+**And `BOX_SHELL_PATH` survives an `[agent] command` override**, because `@box/pi` sets it in its own
+`[env]` and the profile does not touch it. That is what makes the throwaway profile able to dispatch
+to tools at all.

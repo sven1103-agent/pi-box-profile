@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # What a finished run checks, from INSIDE the box.
 #
 # This exists because the outside tests cannot see the thing that keeps breaking. Every check in
@@ -10,75 +10,95 @@
 # plugin and storage rows are the real profile's. So each line below is the same configuration a
 # session gets, asked directly.
 #
+# ## Every tool goes through $BOX_SHELL_PATH, and that is the whole trick
+#
+# The first version called `git --version` directly, and reported `git: not on PATH` on a box whose
+# disclosure listed a correct `[tool.git]` with a valid spawn permit. Both were true: git does not run
+# in the AGENT's sandbox, and it is not on the agent's PATH. Box resolves a bare program name and runs
+# it in that tool's own sandbox, and the thing that does the resolving is Box's Shell - pi's bash tool
+# is `$BOX_SHELL_PATH`, which is why `@box/pi` routes pi's shell through the pack's alias.
+#
+# So calling git directly tests a path no session takes. Calling it as `$BOX_SHELL_PATH -c 'git ...'`
+# is exactly what a pi session does, and is therefore the only way to see the real answer.
+#
 # Exit status is the count of failures, so `box run` reports it and a script can branch on it.
-# Output is one `PASS`/`FAIL` line per property, each naming the fix, because a bare exit status is
-# what made the last four rounds so slow.
+# Output is one `PASS`/`FAIL` line per property, each naming the fix.
 
 failures=0
 
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 
-# --- git ---------------------------------------------------------------------------------
-#
-# The first question is which binary, not whether one exists: `/usr/bin/git` is an xcselect shim
-# that loads libxcselect and picks a toolchain at run time, so it can answer `--version` on the host
-# and die under the sandbox with `rosetta error: Failed to open libRosettaRuntime`.
-git_path=$(command -v git 2>/dev/null)
-if [ -z "$git_path" ]; then
-    fail "git: not on PATH. Install it (brew install git) so @box/git resolves a real binary."
+# The box's Shell. Without it nothing that needs a per-tool sandbox can be measured, so its absence is
+# reported once rather than as four downstream failures.
+shell=${BOX_SHELL_PATH:-}
+if [ -n "$shell" ] && [ -x "$shell" ]; then
+    pass "box shell: $shell"
 else
-    case $git_path in
-        /usr/bin/git)
-            fail "git: resolves to /usr/bin/git, the xcselect shim. Install a git of its own: brew install git"
-            ;;
-        *)
-            if git --version >/dev/null 2>&1; then
-                pass "git: $git_path ($(git --version 2>&1 | head -1))"
-            else
-                fail "git: $git_path exists but does not run: $(git --version 2>&1 | head -1)"
-            fi
-            ;;
-    esac
+    fail "box shell: BOX_SHELL_PATH is '${shell:-unset}' or not executable, so no tool can be reached. @box/pi sets it; a profile that overrides [agent] command loses it."
 fi
 
-# The tool table pins a resolved program; this is the binary Box actually starts.
-if [ -r /proc/self/cmdline ] || true; then :; fi
+# Runs a command the way a session does: through the box's Shell, so policy decides and a tool runs in
+# its own sandbox. Falls back to a direct call only to produce a clearer failure.
+via_shell() {
+    if [ -n "$shell" ] && [ -x "$shell" ]; then
+        "$shell" -c "$1" 2>&1
+    else
+        printf 'no box shell\n'
+    fi
+}
 
-# --- git identity ------------------------------------------------------------------------
+# --- git ---------------------------------------------------------------------------------
 #
-# A missing global config is NOT an error to git, so this is reported rather than inferred: the pack
-# falls back to `Box Workload <workload@example.invalid>`, which is a valid commit by a wrong author.
-name=$(git config --global user.name 2>/dev/null)
-email=$(git config --global user.email 2>/dev/null)
-case $name in
-    '' | 'Box Workload')
-        fail "git identity: user.name is '${name:-unset}'. The storage copy of ~/.agent/gitconfig did not arrive."
+# The question is which binary, not whether one exists: `/usr/bin/git` is an xcselect shim that loads
+# libxcselect and picks a toolchain at run time, so it answers `--version` on the host and dies under
+# the sandbox with `rosetta error: Failed to open libRosettaRuntime`.
+git_version=$(via_shell 'git --version')
+case $git_version in
+    'git version '*)
+        pass "git: $git_version"
         ;;
     *)
-        pass "git identity: $name <${email:-no email}>"
+        fail "git: 'git --version' through the box shell returned '$(printf '%s' "$git_version" | head -1)'. Install it (brew install git), or the [tool.git] spawn permit is missing."
         ;;
 esac
 
-config_global=$(git config --global --list 2>/dev/null | wc -l | tr -d ' ')
-if [ "${config_global:-0}" -gt 0 ]; then
-    pass "git config: $config_global global entries readable"
+# --- git identity ------------------------------------------------------------------------
+#
+# Read the file the storage row copies in, then confirm git actually uses it. Both matter: a missing
+# global config is NOT an error to git, so it falls back to the pack's `Box Workload
+# <workload@example.invalid>`, which is a valid commit by a wrong author.
+config="$PI_CODING_AGENT_DIR/gitconfig"
+if [ -r "$config" ]; then
+    name=$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*//p' "$config" | head -1)
+    pass "git identity file: $config names '${name:-nothing}'"
 else
-    fail "git config: the global config holds no entries, so GIT_CONFIG_GLOBAL names an absent or empty file"
+    fail "git identity file: $PI_CODING_AGENT_DIR/gitconfig is absent or unreadable. The storage row sources ~/.agent/gitconfig; check that it and the keychain plugin's [protect] list still allow it."
 fi
+
+user_name=$(via_shell 'git config --global user.name')
+case $user_name in
+    '' | 'Box Workload')
+        fail "git identity: git reports user.name '${user_name:-unset}'. A missing global config is not an error to git, so this is silent - GIT_CONFIG_GLOBAL must name the copied file."
+        ;;
+    *)
+        pass "git identity: git reports $user_name"
+        ;;
+esac
 
 # --- gh ----------------------------------------------------------------------------------
 #
 # `gh` refused with `No permit policy matched` was a missing @box/gh pack, and it reads as a policy
 # that needs widening. Naming the pack in the failure is the whole point of this line.
-gh_path=$(command -v gh 2>/dev/null)
-if [ -z "$gh_path" ]; then
-    fail "gh: not on PATH. Add @box/gh to packs, which is what creates the tool table and its spawn permit."
-elif gh --version >/dev/null 2>&1; then
-    pass "gh: $gh_path ($(gh --version 2>&1 | head -1))"
-else
-    fail "gh: $gh_path exists but does not run: $(gh --version 2>&1 | head -1)"
-fi
+gh_version=$(via_shell 'gh --version')
+case $gh_version in
+    'gh version '*)
+        pass "gh: $(printf '%s' "$gh_version" | head -1)"
+        ;;
+    *)
+        fail "gh: 'gh --version' through the box shell returned '$(printf '%s' "$gh_version" | head -1)'. Add @box/gh to packs, which creates the tool table and its spawn permit."
+        ;;
+esac
 
 # --- the credential ----------------------------------------------------------------------
 #
@@ -103,17 +123,29 @@ esac
 # The only line that proves the token is real: it leaves through the gateway, gets swapped, and
 # GitHub answers. A wrapper that was never decoded, a route that never matched, and a token with no
 # scope all fail here and nowhere earlier.
-if [ -n "$gh_path" ] && [ -n "$token" ]; then
-    login=$(gh api user --jq .login 2>&1)
-    status=$?
-    if [ "$status" -eq 0 ]; then
-        pass "github: authenticated as $login"
-    else
-        fail "github: gh api user failed ($(printf '%s' "$login" | head -2 | tr '\n' ' ')). A 401 here means the token the reader returned is wrong; a 403 means it lacks scope."
-    fi
-else
-    fail "github: skipped the round trip, because gh or GH_TOKEN is already wrong above"
-fi
+case $gh_version in
+    'gh version '*)
+        login=$(via_shell 'gh api user --jq .login')
+        case $login in
+            '')
+                fail "github: 'gh api user' returned nothing. A 401 means the token the reader returned is wrong; a 403 means it lacks scope."
+                ;;
+            *[Ee]rror* | *denied* | *401* | *403*)
+                fail "github: 'gh api user' failed: $(printf '%s' "$login" | head -2 | tr '\n' ' ')"
+                ;;
+            *)
+                pass "github: authenticated as $login"
+                ;;
+        esac
+        ;;
+    *)
+        fail "github: skipped the round trip, because gh is not reachable above"
+        ;;
+esac
 
-printf '\n%s\n' "$( [ "$failures" -eq 0 ] && echo 'ALL CHECKS PASSED' || echo "$failures FAILED" )"
+if [ "$failures" -eq 0 ]; then
+    printf '\nALL CHECKS PASSED\n'
+else
+    printf '\n%s FAILED\n' "$failures"
+fi
 exit "$failures"
