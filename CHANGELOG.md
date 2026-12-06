@@ -25,6 +25,7 @@ One line per change, and the issue number when one exists.
   identity, the SSH key and `gh` unusable in a box.
 - The check suite strips `node_modules/.bin` from the PATH it hands Box, so `npm run check:host` and a
   plain `node` run agree.
+- The `@box/gh` pack is listed, without which every `gh` call is refused as "No permit policy matched".
 - Thinking levels above `off`, and the real context windows, by stating them per model in the projection.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.

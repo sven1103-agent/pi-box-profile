@@ -406,6 +406,70 @@ export const checks = [
     },
   },
   {
+    id: "merged-every-tool-the-routes-need-can-actually-run",
+    title: "git and gh each have a [tool] table AND a shell:spawn permit, so the box will start them",
+    why:
+      "A pack that is simply absent produces no error: without @box/gh there is no [tool.gh] table, so no " +
+      "`shell:spawn` permit covers the program, and every gh call in a session is refused with `effect " +
+      "denied ... No permit policy matched this request`. Measured from a real session, which read that as " +
+      "a broken install and as a policy needing a wider grant - both wrong, and neither is discoverable " +
+      "from the message. A tool table without a permit also starts nothing, so both halves are asserted.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const data = resolved(context);
+      if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
+      const tools = data.box_toml?.tool ?? {};
+      const policy = String(data.policy ?? data.box_toml?.policy ?? "");
+
+      const findings = [];
+      for (const name of ["git", "gh"]) {
+        const table = tools[name];
+        if (table === undefined) {
+          findings.push(
+            "no [tool." + name + "] table. A session's `" + name + "` then has no spawn permit and is refused " +
+              "with `No permit policy matched`, which names neither the pack nor the table. Add @box/" + name + " to packs.",
+          );
+          continue;
+        }
+        const program = table?.command?.[0];
+        if (typeof program !== "string") {
+          findings.push("[tool." + name + "] has no command, so Box starts nothing for it");
+          continue;
+        }
+        /*
+         * Matched on the resolved program path, because that is what the generated permit pins: Box resolves
+         * the program at start-up and the rule compares `program_path`. A permit for another path looks present.
+         */
+        if (!policy.includes('context.input.program_path == "' + program + '"')) {
+          findings.push(
+            "[tool." + name + "] names " + program + " and no shell:spawn rule pins that path, so the tool table " +
+              "grants nothing and the program is refused when a session runs it.",
+          );
+        }
+      }
+      if (findings.length > 0) throw new Error(findings.join("\n"));
+
+      /*
+       * git specifically must not resolve to /usr/bin/git. That file is a two-architecture xcselect
+       * SHIM: it loads libxcselect and chooses a developer toolchain at run time, so under a sandbox it
+       * is the file that produced `rosetta error: Failed to open libRosettaRuntime`, and the program a
+       * `shell:spawn` permit pins is not the program that ends up executing git. @box/git already reads
+       * the developer folder to avoid it; this asserts the avoidance is still in place rather than
+       * rediscovering it from a session.
+       */
+      const gitProgram = tools.git?.command?.[0];
+      if (gitProgram === "/usr/bin/git") {
+        throw new Error(
+          "[tool.git] resolves to /usr/bin/git, which is the xcselect shim rather than a git binary: it loads " +
+            "libxcselect and picks a toolchain at run time, so a spawn permit pins a program that never " +
+            "executes. Install a git of its own (brew install git) so the pack resolves a real binary.",
+        );
+      }
+      return "git and gh both have a table and a spawn permit for the resolved program";
+    },
+  },
+  {
     id: "merged-denies-still-name-real-paths",
     title: "Every merged deny resolves to a path this machine has, so no deny is silently void",
     why:

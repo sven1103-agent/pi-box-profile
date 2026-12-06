@@ -579,3 +579,51 @@ disagreed, and the npm one is the one the README documents.
 **What this repository does.** `withoutDependencyBins` strips every `*/node_modules/.bin` entry from
 the PATH the checks hand to Box. By name rather than by path: any dependency bin folder inside a
 workspace is refused for the same reason, and the checks have no business depending on one.
+
+## 25. A missing pack produces "No permit policy matched", not a missing-file error
+
+`gh` was installed, correctly routed, and refused anyway:
+
+```console
+effect denied ... No permit policy matched this request
+```
+
+The cause was that `packs` named `@box/pi` and `@box/git` but **not `@box/gh`**. Without that pack
+there is no `[tool.gh]` table, and a tool table is what Box turns into the `shell:spawn` permit that
+admits the program. So the program exists, the route is right, and every call is refused.
+
+Two things make this expensive:
+
+- **Nothing reports the absence.** A pack that is not listed produces no warning and no
+  "left out" line. `[tool.<name>] left out: <program> not found` is the message for a *listed* pack
+  whose program is missing — the opposite case.
+- **The message reads as a policy that is too narrow.** Measured from a real session, the agent's
+  conclusion was to widen the policy and add an `env://GH_TOKEN` route, both of which would have been
+  wrong edits to a profile that needed one word in `packs`.
+
+**What this repository does.** `packs = ["@box/pi", "@box/git", "@box/gh"]`, and
+`merged-every-tool-the-routes-need-can-actually-run` asserts a `[tool]` table **and** a spawn permit
+pinning the resolved program path for both `git` and `gh`. Falsified by removing `@box/gh`: the check
+fails naming the pack to add.
+
+## 26. `/usr/bin/git` is an xcselect shim, not git
+
+On a machine with no Homebrew git, `@box/git` resolves the tool to
+`/Library/Developer/CommandLineTools/usr/bin/git` — a real arm64 binary, so the table is accepted and
+a `shell:spawn` permit is generated for it. But `/usr/bin/git`, which is what the shell's
+`PATH=/usr/bin:/bin` finds first, is a **two-architecture shim** that loads `libxcselect` and chooses
+a toolchain at run time. Under the sandbox that is the file behind:
+
+```console
+rosetta error: Failed to open libRosettaRuntime
+```
+
+A permit pins a resolved `program_path`, so pinning a shim pins a program that never executes.
+
+**What this repository does.** It asserts the resolved program is not `/usr/bin/git` and says to
+install a git of its own. It does **not** silently rewrite the pack's resolution: which binary the
+pack finds is Box's decision, and a profile that quarrelled with it would be granting a path the pack
+does not start.
+
+The durable fix is `brew install git`, so the pack resolves `/opt/homebrew/...` and the shell's
+`PATH` no longer reaches the shim first. That is a host change and is left to the operator.

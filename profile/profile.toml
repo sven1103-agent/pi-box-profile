@@ -19,7 +19,15 @@
 # next table it reads. Measured; see docs/TRAPS.md.
 
 plugins  = ["keychain"]
-packs    = ["@box/pi", "@box/git"]
+# @box/gh is NOT optional decoration: without it there is no [tool.gh] table, so no `shell:spawn`
+# permit covers the gh program, and every `gh` call in a session is refused with
+# "No permit policy matched this request". The program is installed and the route is right, so the
+# refusal reads as a broken installation or as a policy that needs widening - measured from a real
+# session, which concluded both. A pack that is simply absent produces neither a missing-file error
+# nor a warning.
+#
+# It extends @box/git, so it adds no second git table and no second set of grants.
+packs    = ["@box/pi", "@box/git", "@box/gh"]
 policies = ["policy.dw"]
 @@MODEL_LINE@@
 

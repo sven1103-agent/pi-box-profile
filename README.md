@@ -199,7 +199,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-74 checks: 34 static, 9 render, 8 bootstrap, 14 host, 5 exec, 4 runner. A check's `why` field says what breaks
+75 checks: 34 static, 9 render, 8 bootstrap, 15 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -248,7 +248,10 @@ already stored, read on the host by the keychain plugin — nothing is exported 
 into any file here.
 
 **The GitHub API.** `gh` needs a second route shape for the same token, because the API wants
-`Authorization: token <t>` while git wants a password pair.
+`Authorization: token <t>` while git wants a password pair. It also needs the **`@box/gh` pack** in
+`packs`: without it there is no `[tool.gh]` table and therefore no spawn permit, and every `gh` call is
+refused with `No permit policy matched` — which reads as a policy that needs widening rather than as a
+pack that is missing.
 
 What this does *not* give you: SSH transport into the box, and commit **signing**. Signing needs the
 key file itself (`user.signingkey` names `~/.agent/ssh/...`), which is a read grant a profile cannot
