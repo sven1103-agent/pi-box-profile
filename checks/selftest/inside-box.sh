@@ -92,6 +92,29 @@ else
     fail "git: 'git --version' failed (exit $git_status: $(diagnostic "${git_version:-no output}")); identity not checked"
 fi
 
+# --- git config, as a reader sees it ------------------------------------------------------
+#
+# `git config --list` and `git var` read DIFFERENT things, and a profile can satisfy one and not the
+# other. Measured: with the identity delivered only as GIT_CONFIG_* environment entries, commits were
+# authored correctly while a session reported
+#
+#   Notably absent: user.name and user.email
+#
+# because `--list` omits command-line config entirely. Every reader that asks git FOR CONFIG - a hook, a
+# script, `gh`, a person running --list - saw nothing. So the list is asserted, not just the author.
+# Asked as ONE command with an explicit separator, because the merge inside via_shell turns a newline
+# between two commands into "; " and a line-based parse then reads them as a single value.
+config_list=$(via_shell 'printf "%s|" "$(git config --get user.name)" "$(git config --get user.email)"')
+config_status=$?
+config_name=${config_list%%|*}
+config_rest=${config_list#*|}
+config_email=${config_rest%%|*}
+if [ "$config_status" -eq 0 ] && [ -n "$config_name" ] && [ -n "$config_email" ]; then
+    pass "git config: user.name and user.email are READABLE as config ($config_name <$config_email>)"
+else
+    fail "git config: 'git config --get user.name' returned '$(diagnostic "${config_list:-no output}")' (exit $config_status). The identity is set as GIT_AUTHOR_* variables, which decide the author but are invisible to 'git config'. GIT_CONFIG_GLOBAL must point at a real file; bin/install-signing.sh writes it."
+fi
+
 # --- git signing ---------------------------------------------------------------------------
 #
 # Asked of git, in a scratch repository, because that is the only place a signature can be made or

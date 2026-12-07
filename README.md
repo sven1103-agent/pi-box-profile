@@ -340,6 +340,22 @@ The key is copied rather than granted in place because `~/.agent` is denied for 
 refuses a grant that reaches a credential store. The self-test makes a real signed commit and reports
 git's own `%G?` verdict.
 
+**The identity is stated twice, and it has to be.** `GIT_AUTHOR_NAME` and friends in `[tool.git.env]`
+decide what a commit *carries*, because git reads the environment before any config. But
+`git config --list` **omits command-line config entirely**, so the same identity delivered only that way
+is invisible to `git config`, to a hook, to a script and to `gh` — a session reported *"Notably absent:
+user.name and user.email"* while commits were authored correctly. `GIT_CONFIG_GLOBAL` therefore points at
+a real file, `~/.local/share/pi-box-profile/signing/gitconfig`, written by the installer:
+
+```console
+$ git config --list --show-origin
+file:.../signing/gitconfig	user.name=sven1103-agent
+file:.../signing/gitconfig	user.email=sven1103-agent@users.noreply.github.com
+file:.../signing/gitconfig	user.signingkey=.../signing/github_login_ed25519
+```
+
+Both are set, they agree, and the environment still wins where they overlap.
+
 ## MCP servers
 
 Box declares the servers in **your own** `~/.pi/agent/mcp.json` — the profile does not list them, and it

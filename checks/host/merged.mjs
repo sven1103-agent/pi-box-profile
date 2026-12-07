@@ -98,6 +98,46 @@ export function box(context, args, { allowFailure = false } = {}) {
 }
 
 /** The resolved profile as data, or undefined when this Box build does not offer --format json. */
+/**
+ * The git config entries the box will see, read from the CONFIG FILE the profile points git at.
+ *
+ * A file rather than `GIT_CONFIG_COUNT` entries, because `git config --list` omits command-line config
+ * entirely: a profile stating the identity only that way produced a session that reported "Notably
+ * absent: user.name and user.email" while commits were authored correctly. Reading the file here is
+ * therefore checking what a reader sees, not just what git acts on.
+ */
+export function gitConfigEntries(env) {
+  const path = env.GIT_CONFIG_GLOBAL;
+  if (typeof path !== "string" || !path.startsWith("/")) return undefined;
+  let text;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+  /*
+   * A real gitconfig has SECTIONS, not `section.key = value` on one line, which is the shape `git config
+   * --list` prints. The first version of this parser required a dot in every key and therefore found
+   * nothing at all in a correct file - it reported "no user.signingkey" about a file that had one.
+   */
+  const entries = new Map();
+  let section = "";
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const header = /^\[([^\]"]+)(?:\s+"([^"]*)")?\]$/.exec(line);
+    if (header !== null) {
+      section = header[2] === undefined ? header[1] : header[1] + "." + header[2];
+      continue;
+    }
+    const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$/.exec(line);
+    if (pair !== null && section !== "") {
+      entries.set((section + "." + pair[1]).toLowerCase(), pair[2].trim());
+    }
+  }
+  return { path, entries, text };
+}
+
 export function resolved(context) {
   const output = box(context, ["profile", "show", context.name, "--format", "json", "--full"], { allowFailure: true });
   if (output.failed === true) return undefined;
@@ -341,22 +381,28 @@ export const checks = [
         }
       }
 
-      // Every GIT_CONFIG_* pair, so a gap in the numbering is caught rather than silently truncating.
-      const count = Number(env.GIT_CONFIG_COUNT);
-      const entries = new Map();
-      if (Number.isInteger(count) && count > 0) {
-        for (let index = 0; index < count; index += 1) {
-          const key = env["GIT_CONFIG_KEY_" + index];
-          const value = env["GIT_CONFIG_VALUE_" + index];
-          if (key === undefined || value === undefined) {
-            offenders.push(
-              "GIT_CONFIG_COUNT is " + count + " and GIT_CONFIG_KEY_" + index + "/VALUE_" + index + " is " +
-                "missing, so git stops reading extra entries at the gap",
-            );
-            break;
-          }
-          entries.set(key, value);
-        }
+      /*
+       * The entries come from the FILE the profile points GIT_CONFIG_GLOBAL at. A profile that used
+       * GIT_CONFIG_COUNT entries instead would satisfy `git config --get` and show nothing at all in
+       * `git config --list` - which is how a session came to report the identity as absent.
+       */
+      const config = gitConfigEntries(env);
+      if (config === undefined) {
+        throw new Error(
+          "[tool.git.env] names no readable GIT_CONFIG_GLOBAL file (" + JSON.stringify(env.GIT_CONFIG_GLOBAL) + "). " +
+            "Without one, `git config --list` shows no user.* at all: measured, a session reported " +
+            '"Notably absent: user.name and user.email" while commits were authored correctly. Run ' +
+            "bin/install-signing.sh, which writes it.",
+        );
+      }
+      const entries = config.entries;
+      if (entries.get("user.name") !== name || entries.get("user.email") !== email) {
+        offenders.push(
+          "the git config file " + config.path + " names user.name/user.email " +
+            JSON.stringify(entries.get("user.name")) + "/" + JSON.stringify(entries.get("user.email")) +
+            ", which is not the agent identity. A reader that asks git FOR CONFIG therefore sees a " +
+            "different author from the one a commit carries",
+        );
       }
 
       if (entries.get("commit.gpgsign") !== "true") {
@@ -366,7 +412,7 @@ export const checks = [
         offenders.push("the git config entries do not set gpg.format=ssh, and the default looks for gpg");
       }
 
-      const signingKey = entries.get("user.signingkey");
+      const signingKey = entries.get("user.signingkey") ?? entries.get("user.signingkey".toLowerCase());
       if (signingKey === undefined) {
         offenders.push("the git config entries name no user.signingkey, so commit.gpgsign=true fails every commit");
       } else if (!signingKey.startsWith("/")) {
@@ -383,11 +429,11 @@ export const checks = [
       }
 
       // The verified key has to be the one that verifies the signature.
-      const allowed = entries.get("gpg.ssh.allowedSignersFile");
+      const allowed = entries.get("gpg.ssh.allowedsignersfile");
       if (allowed === undefined || !allowed.startsWith("/")) {
         offenders.push(
-          "gpg.ssh.allowedSignersFile is not an absolute path in the box's storage, so `git log --show-signature` " +
-            "cannot verify a signature it just made",
+          "gpg.ssh.allowedSignersFile is " + JSON.stringify(allowed) + ", not an absolute path, so " +
+            "`git log --show-signature` cannot verify a signature it just made",
         );
       }
 
@@ -428,15 +474,17 @@ export const checks = [
       const env = git.env ?? {};
       const filesystem = git.filesystem ?? {};
 
-      const count = Number(env.GIT_CONFIG_COUNT);
-      const entries = new Map();
-      for (let index = 0; index < count; index += 1) {
-        const key = env["GIT_CONFIG_KEY_" + index];
-        if (key !== undefined) entries.set(key, env["GIT_CONFIG_VALUE_" + index]);
+      const config = gitConfigEntries(env);
+      if (config === undefined) {
+        throw new Error(
+          "no readable GIT_CONFIG_GLOBAL file, so there is no signing configuration for git to read. Run " +
+            "bin/install-signing.sh, which writes it.",
+        );
       }
-      const signingKey = entries.get("user.signingkey");
+      const entries = config.entries;
+      const signingKey = entries.get("user.signingkey") ?? entries.get("user.signingkey".toLowerCase());
       if (signingKey === undefined) {
-        throw new Error("no user.signingkey, so commit.gpgsign=true fails every commit");
+        throw new Error("no user.signingkey in " + config.path + ", so commit.gpgsign=true fails every commit");
       }
       if (signingKey.includes("/storage/") || /\$\{\{/.test(signingKey)) {
         throw new Error(

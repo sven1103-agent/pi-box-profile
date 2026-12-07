@@ -51,5 +51,13 @@ if ! /usr/bin/ssh-keygen -y -f "$DEST/github_login_ed25519" >/dev/null 2>&1; the
     exit 1
 fi
 
+# The git config the box reads through GIT_CONFIG_GLOBAL. Rendered here rather than in the profile so it
+# can hold this machine's paths, and written as a FILE because `git config --list` does not show
+# GIT_CONFIG_COUNT entries - which made a session report the identity as absent while commits were
+# authored correctly.
+PI_BOX_SIGNING_DIR="$DEST" node "$(dirname "$0")/gitconfig.mjs" > "$DEST/gitconfig"
+chmod 644 "$DEST/gitconfig"
+
 say "signing     $DEST/github_login_ed25519 (600, from $KEY)"
+say "gitconfig   $DEST/gitconfig"
 say "signers     $DEST/allowed_signers"

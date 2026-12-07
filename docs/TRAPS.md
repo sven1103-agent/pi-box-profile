@@ -1199,3 +1199,42 @@ home nor the workspace, which are the two places Box refuses to run a program fr
 The check reads the grant from the **rendered** profile rather than from Box's resolution, because Box
 drops a grant whose path is absent on the machine - and a machine that has not run the installer yet is
 exactly the machine that needs to be told so.
+
+---
+
+## 45. `git config --list` shows no `GIT_CONFIG_COUNT` entries at all
+
+A session, reading a box that was authoring commits correctly, reported:
+
+> Notably absent: `user.name` and `user.email`
+
+Both were present — as `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` in the tool's environment, which is the only
+thing that outranks the pack's `Box Workload`. Measured on 2.56.1, with the identity delivered as
+`GIT_CONFIG_*` entries:
+
+```console
+$ git config --get user.name
+cfg-name                      # the entry IS read
+
+$ git config --list
+core.repositoryformatversion=0
+... no user.* at all          # --list OMITS command-line config entirely
+```
+
+So `--get` sees them and `--list` does not, and every reader that asks git **for config** — a hook, a
+script, `gh`, a person — sees nothing. The commit is still authored correctly, which is why the profile
+looked right.
+
+**What this repository does.** `GIT_CONFIG_GLOBAL` points at a real file,
+`~/.local/share/pi-box-profile/signing/gitconfig`, written by `bin/install-signing.sh` from
+`bin/gitconfig.mjs`. It is visible to `--list`, to `--show-origin`, and to any child process that
+re-reads the config. The four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables stay, because they are what
+decides the author — the environment outranks the file, so stating both changes nothing about authorship
+and fixes everything about visibility. The self-test asserts the **config** separately from the author,
+because satisfying one is not satisfying the other.
+
+Two parser traps found while checking it, both of which reported a correct file as broken:
+
+- a gitconfig has `[section]` headers, not the `section.key = value` shape `git config --list` prints;
+- git treats section and key names case-insensitively, so `gpg.ssh.allowedSignersFile` and
+  `gpg.ssh.allowedsignersfile` are one key — a case-sensitive lookup found `undefined`.

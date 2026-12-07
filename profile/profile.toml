@@ -185,17 +185,17 @@ GIT_AUTHOR_NAME = "@@GIT_NAME@@"
 GIT_AUTHOR_EMAIL = "@@GIT_EMAIL@@"
 GIT_COMMITTER_NAME = "@@GIT_NAME@@"
 GIT_COMMITTER_EMAIL = "@@GIT_EMAIL@@"
-GIT_CONFIG_COUNT = "4"
-# The pack's SSH->HTTPS rewrites are GONE, not extended: an SSH remote now fails loudly instead of
-# being carried by a rewrite, and HTTPS is the only transport this profile relies on.
-GIT_CONFIG_KEY_0 = "gpg.format"
-GIT_CONFIG_VALUE_0 = "ssh"
-GIT_CONFIG_KEY_1 = "user.signingkey"
-GIT_CONFIG_VALUE_1 = "@@SIGNING_DIR@@/github_login_ed25519"
-GIT_CONFIG_KEY_2 = "commit.gpgsign"
-GIT_CONFIG_VALUE_2 = "true"
-GIT_CONFIG_KEY_3 = "gpg.ssh.allowedSignersFile"
-GIT_CONFIG_VALUE_3 = "@@SIGNING_DIR@@/allowed_signers"
+GIT_CONFIG_GLOBAL = "@@GIT_CONFIG_FILE@@"
+# No GIT_CONFIG_COUNT, and the reason is measured rather than stylistic. Entries delivered that way are
+# readable by `git config --get` and INVISIBLE to `git config --list`, which omits command-line config
+# entirely - so a session reported "Notably absent: user.name and user.email" while commits were in fact
+# authored correctly, and every reader that asks git FOR CONFIG saw nothing. The same values in a real
+# file are visible to --list, to --show-origin, and to any child process that re-reads the config.
+#
+# The file is written by bin/install.sh from bin/gitconfig.toml, and it deliberately omits the pack's two
+# SSH->HTTPS rewrites: an SSH remote fails loudly rather than being quietly rewritten into something that
+# looks like it worked. The AUTHOR still comes from the four variables above, because git reads the
+# environment before any config; that ordering is why the identity is stated in both places.
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
 #

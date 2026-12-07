@@ -340,6 +340,7 @@ case $2 in
         esac ;;
     'git config --get-regexp '*' 2>&1') exit 1 ;;
     'git -c user.name=Selftest '*' 2>&1') printf 'Selftest <selftest@example.invalid> 1 +0000\\n' ;;
+    'printf "%s|" "$(git config --get user.name)" "$(git config --get user.email)" 2>&1') printf 'sven1103-agent|sven1103-agent@users.noreply.github.com|\\n' ;;
     'd=$(mktemp -d ./.pi-box-signing.XXXXXX)'*) printf 'G\\n' ;;
     'gh --version 2>&1') printf 'gh version test\\nsecond line\\n' ;;
     'gh api user --jq .login 2>&1') printf 'fixture-user\\n' ;;

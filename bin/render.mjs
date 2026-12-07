@@ -198,6 +198,26 @@ function routes() {
  * outside the workspace, so Box runs a program there and grants a path there; the installer writes the
  * copies.
  */
+/**
+ * The git config file the box uses, written beside the signing copy.
+ *
+ * Not `GIT_CONFIG_COUNT` entries, and that is measured: `git config --get user.name` reads those, but
+ * `git config --list` OMITS command-line config entirely. So a profile that stated the identity only as
+ * GIT_CONFIG_* entries produced a session that reported
+ *
+ *   Notably absent: user.name and user.email
+ *
+ * while commits were authored correctly - and every reader that asks git FOR CONFIG, such as a hook or a
+ * script or `gh`, saw nothing. A real file is visible to `--list`, to `--show-origin`, and to a child
+ * process that re-reads the config, which is what a config file is for.
+ *
+ * `GIT_CONFIG_GLOBAL` then points at this file, which is also why the box's config is no longer "none at
+ * all" in a session; `GIT_CONFIG_COUNT` stays at the entries git cannot read from a file, if any.
+ */
+export function gitConfigPath(env = process.env) {
+  return join(signingDir(env), "gitconfig");
+}
+
 export function signingDir(env = process.env) {
   return join(env.HOME ?? "", ".local", "share", "pi-box-profile", "signing");
 }
@@ -221,6 +241,7 @@ export function renderProfile(options = {}) {
     .replaceAll("@@GIT_NAME@@", identityValue(identity.name, "user.name"))
     .replaceAll("@@GIT_EMAIL@@", identityValue(identity.email, "user.email"))
     .replaceAll("@@SIGNING_DIR@@", identityValue(signingDir(options.env), "signing directory"))
+    .replaceAll("@@GIT_CONFIG_FILE@@", identityValue(gitConfigPath(options.env), "git config file"))
     .replaceAll("@@PROJECTION@@", dir);
 
   // A placeholder left in the output is a literal path Box will accept and copy nothing from.
