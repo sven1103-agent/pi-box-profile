@@ -1030,3 +1030,53 @@ the profile.
 
 The general lesson is worth keeping: a self-test whose result depends on the caller's directory is
 measuring the caller.
+
+---
+
+## 39. A copied private key arrives with a mode, and `ssh-keygen` reads the mode before the key
+
+A signing key copied into the box's storage is only usable if its permissions survive the copy.
+Measured on the host:
+
+```console
+$ chmod 644 key && ssh-keygen -Y sign -f key -n git payload
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+Permissions 0644 for 'key' are too open.
+
+$ chmod 600 key && ssh-keygen -Y sign -f key -n git payload
+Signing file payload
+Write signature to payload.sig
+```
+
+Box derives the copy's mode rather than preserving it exactly — `source_mode & 0o755 | 0o600`, read from
+`crates/cli/profile/src/storage_files.rs` and asserted by `merged-signing-key-is-copied-and-stays-private`.
+So `0600` survives, `0644` survives as `0644`, and a `0755` source becomes `0755`.
+
+**Why this hides.** git reports the refusal as a failed commit, so the reader looks at the key path, the
+passphrase and `gpg.format` — everything except the mode, which is a property of the file rather than of
+the configuration.
+
+**What this repository does.** The self-test makes a signed empty commit and reports git's `%G?`
+character: `G` good, `B` bad, `N` unsigned. Matching `G` exactly matters — a loose `*G*` pattern also
+matches text around the verdict.
+
+---
+
+## 40. A key cannot be granted where it lives, so it must be copied
+
+Pi Central's own agent root keeps its key at `~/.agent/ssh/github_login_ed25519` with a
+`core.sshCommand` wrapper that points `ssh` at it with `-F`. Neither half transfers to a box:
+
+- **`~/.agent` is denied** by the profile's `[filesystem]` list, for every workload including the
+  agent's own Read tool, so the key is not there to be read.
+- **Box refuses a grant that reaches a credential store**, so re-opening the path for the git tool is
+  refused rather than merely unwise.
+- **`core.sshCommand` is treated as running a program** by Box's tool grammar — it is listed with git
+  hooks and aliases as an effect that "runs a program" — so pointing it at a wrapper would be a second
+  thing to permit.
+
+**What this repository does.** The key is **copied** into the box's storage by a `[[storage.files]]` row
+and named through `${{ storage.pi }}`, so nothing is granted in place. The transport is HTTPS with the
+token route; the key is used only for signing, which never touches the network.

@@ -143,13 +143,39 @@ deny_write = [
 #      AND stops the tool from matching: Box selects a tool by the PREFIX of its command, measured as
 #      `git --version` producing no output at all.
 #
-# Only the four identity keys are named. An `env` table overrides key by key, so the pack's
-# GIT_CONFIG_COUNT with its two `url.https://github.com/.insteadOf` entries still reaches git.
+# `GIT_CONFIG_COUNT` is REPLACED here, so every entry git needs is restated. That is deliberate and
+# it is the HTTPS half of this profile's git story:
+#
+#   - Setting GIT_CONFIG_COUNT REPLACES the pack's "2", and both of its entries were SSH->HTTPS
+#     rewrites. Restating the count therefore DROPS them. That is the intent: the box cannot carry SSH
+#     (the git pack refuses it, and the gateway handles only HTTP/HTTPS), so a `git@github.com:` remote
+#     must fail loudly rather than be quietly rewritten into something that looks like it worked.
+#   - `user.signingkey` names a COPY of the operator's key in the box's own storage, not the file in
+#     ~/.agent. The profile's [filesystem] deny closes ~/.agent for every workload, and Box refuses a
+#     grant that reaches a credential store - so granting the key in place is both forbidden and
+#     redundant. The copy is made by a [[storage.files]] row below.
+#
+# `ssh-keygen` refuses to sign with a private key that is group- or world-readable ("Permissions
+# 0644 for 'key' are too open"), so the copy's mode is load-bearing. Box derives it from the source:
+# `source_mode & 0o755 | 0o600` - measured in crates/cli/profile/src/storage_files.rs - so a key that
+# is 0600 on the host arrives 0600 and signing works. A key someone chmods to 0644 on the host would
+# arrive 0644 and signing would fail with that message rather than silently.
 [tool.git.env]
 GIT_AUTHOR_NAME = "@@GIT_NAME@@"
 GIT_AUTHOR_EMAIL = "@@GIT_EMAIL@@"
 GIT_COMMITTER_NAME = "@@GIT_NAME@@"
 GIT_COMMITTER_EMAIL = "@@GIT_EMAIL@@"
+GIT_CONFIG_COUNT = "4"
+# The pack's SSH->HTTPS rewrites are GONE, not extended: an SSH remote now fails loudly instead of
+# being carried by a rewrite, and HTTPS is the only transport this profile relies on.
+GIT_CONFIG_KEY_0 = "gpg.format"
+GIT_CONFIG_VALUE_0 = "ssh"
+GIT_CONFIG_KEY_1 = "user.signingkey"
+GIT_CONFIG_VALUE_1 = "${{ storage.pi }}/signing/github_login_ed25519"
+GIT_CONFIG_KEY_2 = "commit.gpgsign"
+GIT_CONFIG_VALUE_2 = "true"
+GIT_CONFIG_KEY_3 = "gpg.ssh.allowedSignersFile"
+GIT_CONFIG_VALUE_3 = "${{ storage.pi }}/signing/allowed_signers"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
 #
@@ -248,6 +274,27 @@ source = "${{ home }}/.pi/agent/mcp.json"
 target = "pi/mcp.json"
 optional = true
 sync = true
+
+# --- THE SIGNING KEY, AS A COPY ----------------------------------------------
+#
+# Commits are signed with the operator's own key (ADR-0010 §4: the same key it pushes with), and
+# the key is COPIED into the box's storage rather than granted in place. Two reasons, both measured:
+# a read grant on ~/.agent is refused because that is a credential store, and the profile's own
+# [filesystem] deny closes the folder for every workload anyway - so a grant there would be both
+# rejected and beside the point. `optional = true` because a machine without the key should still
+# start: git then fails at the first signed commit, which is a clearer symptom than a refusal here.
+#
+# NOT `sync = true`: these are secrets, and re-copying them on every run buys nothing. Re-run
+# bin/install.sh after replacing the key.
+[[storage.files]]
+source = "${{ home }}/.agent/ssh/github_login_ed25519"
+target = "pi/signing/github_login_ed25519"
+optional = true
+
+[[storage.files]]
+source = "${{ home }}/.agent/ssh/allowed_signers"
+target = "pi/signing/allowed_signers"
+optional = true
 
 [[storage.files]]
 source = "@@PROJECTION@@/models.json"

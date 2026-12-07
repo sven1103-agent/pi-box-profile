@@ -92,6 +92,38 @@ else
     fail "git: 'git --version' failed (exit $git_status: $(diagnostic "${git_version:-no output}")); identity not checked"
 fi
 
+# --- git signing ---------------------------------------------------------------------------
+#
+# Asked of git, in a scratch repository, because that is the only place a signature can be made or
+# refused. Two things fail here and nowhere earlier: the key was not copied in, or it arrived with
+# permissions ssh-keygen rejects ("Permissions 0644 for ... are too open"). Neither is visible from the
+# outside - `box profile show` resolves a signing key that may never reach the box.
+#
+# It runs only when the identity check above reached git at all: a box with no git would otherwise
+# report this as a second, unrelated failure.
+sign_repo=/tmp/pi-box-signing-check
+if [ "$git_status" -eq 0 ]; then
+    signed=$(via_shell "rm -rf $sign_repo; mkdir -p $sign_repo && cd $sign_repo && git init -q . && git commit -q --allow-empty -m signed 2>&1 && git log -1 --format=%G? 2>&1")
+    sign_status=$?
+    # `%G?` prints G for a good signature, B for a bad one, N for none, E for a key that cannot be
+    # checked. Matching G exactly matters: a `*G*` pattern also matches a nickname and would report a
+    # good signature for a commit that carries none.
+    case $signed in
+        G)
+            pass "git signing: an empty commit is signed, and git reports a good signature (G)"
+            ;;
+        N)
+            fail "git signing: the commit was made unsigned. commit.gpgsign is true in [tool.git.env] and user.signingkey names a copy in the box's storage; an unsigned commit here means the key did not arrive."
+            ;;
+        B)
+            fail "git signing: the signature is BAD (B). The copied key does not match the key signing, or gpg.ssh.allowedSignersFile names a different key's line."
+            ;;
+        *)
+            fail "git signing: git reports '${signed:-no output}' (exit $sign_status) rather than a good signature. The key is copied from ~/.agent/ssh into the box's storage; check [[storage.files]] 'pi/signing' and that the host key is mode 600."
+            ;;
+    esac
+fi
+
 # --- gh ----------------------------------------------------------------------------------
 #
 # `gh` refused with `No permit policy matched` was a missing @box/gh pack, and it reads as a policy

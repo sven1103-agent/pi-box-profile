@@ -299,15 +299,16 @@ export const checks = [
     },
   },
   {
-    id: "merged-git-identity-and-https-rewrite-both-reach-the-tool",
-    title: "The git tool's own environment replaces the pack's author, and keeps the pack's HTTPS rewrite",
+    id: "merged-git-identity-and-signing-reach-the-tool",
+    title: "git gets the operator's identity, a signing key from its own storage, and no SSH rewrite",
     why:
-      "The pack sets GIT_AUTHOR_NAME to `Box Workload <workload@example.invalid>`, and git reads the " +
-      "environment BEFORE any config: measured on git 2.56.1, a config user.name AND a `-c user.name` both " +
-      "lost to it. So an identity that is not these four variables is dead on arrival, however it is " +
-      "written. Equally silent in the other direction: naming GIT_CONFIG_COUNT without the pack's two " +
-      "`url.https://github.com/.insteadOf` entries replaces them, and github.com remotes quietly go back to " +
-      "SSH, which a box cannot use.",
+      "Four properties, each silent when it breaks. (1) The pack sets GIT_AUTHOR_NAME to `Box Workload`, " +
+      "and git reads the environment BEFORE any config - measured, so a config or a `-c` loses to it. " +
+      "(2) `ssh-keygen` refuses a private key that is group- or world-readable, so a signing key copied " +
+      "with the wrong mode fails at the first commit with a message about permissions, not about signing. " +
+      "(3) An SSH remote cannot work from a box - the gateway carries only HTTP/HTTPS and @box/git refuses " +
+      "SSH - so re-adding the pack's SSH->HTTPS rewrite would make an SSH remote look supported. " +
+      "(4) `commit.gpgsign` with no `user.signingkey` makes every commit fail instead of none of them.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
@@ -315,10 +316,10 @@ export const checks = [
       if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
 
       const env = data.box_toml?.tool?.git?.env ?? {};
-      const name = env.GIT_AUTHOR_NAME;
-      const email = env.GIT_AUTHOR_EMAIL;
       const offenders = [];
 
+      const name = env.GIT_AUTHOR_NAME;
+      const email = env.GIT_AUTHOR_EMAIL;
       if (name === undefined || email === undefined) {
         offenders.push(
           "[tool.git.env] does not set GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, so the pack's " +
@@ -331,31 +332,129 @@ export const checks = [
             "the operator's git config --global; an unset value there means no [user] section on the host.",
         );
       }
-      for (const [who, commit] of [["GIT_COMMITTER_NAME", "GIT_AUTHOR_NAME"], ["GIT_COMMITTER_EMAIL", "GIT_AUTHOR_EMAIL"]]) {
-        if (env[who] !== env[commit]) {
+      for (const [who, author] of [["GIT_COMMITTER_NAME", "GIT_AUTHOR_NAME"], ["GIT_COMMITTER_EMAIL", "GIT_AUTHOR_EMAIL"]]) {
+        if (env[who] !== env[author]) {
           offenders.push(
-            "[tool.git.env] sets " + who + " to " + JSON.stringify(env[who]) + " and " + commit + " to " +
-              JSON.stringify(env[commit]) + ", so a commit carries two different identities",
+            "[tool.git.env] sets " + who + " to " + JSON.stringify(env[who]) + " and " + author + " to " +
+              JSON.stringify(env[author]) + ", so a commit carries two different identities",
           );
         }
       }
 
-      // The pack's value must still be there, unless the profile deliberately restates it - in which
-      // case restating it once, with the rewrite, is the point.
-      const count = env.GIT_CONFIG_COUNT;
-      if (count !== undefined && env["GIT_CONFIG_KEY_0"] !== "url.https://github.com/.insteadOf") {
+      // Every GIT_CONFIG_* pair, so a gap in the numbering is caught rather than silently truncating.
+      const count = Number(env.GIT_CONFIG_COUNT);
+      const entries = new Map();
+      if (Number.isInteger(count) && count > 0) {
+        for (let index = 0; index < count; index += 1) {
+          const key = env["GIT_CONFIG_KEY_" + index];
+          const value = env["GIT_CONFIG_VALUE_" + index];
+          if (key === undefined || value === undefined) {
+            offenders.push(
+              "GIT_CONFIG_COUNT is " + count + " and GIT_CONFIG_KEY_" + index + "/VALUE_" + index + " is " +
+                "missing, so git stops reading extra entries at the gap",
+            );
+            break;
+          }
+          entries.set(key, value);
+        }
+      }
+
+      if (entries.get("commit.gpgsign") !== "true") {
+        offenders.push("the git config entries do not set commit.gpgsign, so boxed commits are unsigned");
+      }
+      if (entries.get("gpg.format") !== "ssh") {
+        offenders.push("the git config entries do not set gpg.format=ssh, and the default looks for gpg");
+      }
+
+      const signingKey = entries.get("user.signingkey");
+      if (signingKey === undefined) {
+        offenders.push("the git config entries name no user.signingkey, so commit.gpgsign=true fails every commit");
+      } else if (!signingKey.startsWith("/") || /^\/Users\//.test(signingKey)) {
         offenders.push(
-          "GIT_CONFIG_COUNT is " + JSON.stringify(count) + " and the entries do not begin with the pack's " +
-            "`url.https://github.com/.insteadOf`, so overriding the count dropped the HTTPS rewrite and a " +
-            "github.com remote goes back to SSH",
+          "user.signingkey is " + JSON.stringify(signingKey) + ". It must name the box's own COPY under " +
+            "${{ storage.pi }}, which renders to an absolute path under ~/.strands/box/storage - a grant or a " +
+            "path into ~/.agent is refused, because that folder is a credential store",
+        );
+      }
+
+      // The verified key has to be the one that verifies the signature.
+      const allowed = entries.get("gpg.ssh.allowedSignersFile");
+      if (allowed === undefined || !allowed.startsWith("/")) {
+        offenders.push(
+          "gpg.ssh.allowedSignersFile is not an absolute path in the box's storage, so `git log --show-signature` " +
+            "cannot verify a signature it just made",
+        );
+      }
+
+      // The pack's SSH->HTTPS rewrite is what made an SSH remote look supported. Its presence here
+      // with contain_egress still on the gateway would advertise a transport the box cannot carry.
+      const rewrites = [...entries.keys()].filter((key) => key.endsWith(".insteadOf") && /^(git@|ssh:\/\/)/.test(entries.get(key) ?? ""));
+      if (rewrites.length > 0) {
+        offenders.push(
+          "the git config entries rewrite " + rewrites.length + " SSH remote(s) to HTTPS while the box has no " +
+            "SSH. The rewrite lives in the pack; restating GIT_CONFIG_COUNT drops it, and that is deliberate - " +
+            "an SSH remote should fail loudly rather than appear to work",
         );
       }
 
       if (offenders.length > 0) throw new Error(offenders.join("\n"));
       return (
-        "git carries " + name + " <" + email + "> into its sandbox, and " +
-        (count === undefined ? "the pack's own rewrite entries are untouched" : "the rewrite is restated with the count")
+        name + " <" + email + ">, signed with the storage copy " + signingKey.split("/").slice(-1)[0] +
+        ", and no SSH rewrite is advertised"
       );
+    },
+  },
+  {
+    id: "merged-signing-key-is-copied-and-stays-private",
+    title: "The signing key is copied into the box's storage, from a source ssh-keygen will accept",
+    why:
+      "A signing key that arrives group-readable makes `ssh-keygen` refuse to sign - measured, 'Permissions " +
+      "0644 for key are too open' - and git reports it as a failed commit rather than as a permissions " +
+      "problem, so the reader looks at the key, the passphrase and the config before the mode. Box derives " +
+      "the copy's mode as `source_mode & 0o755 | 0o600`, so a 0600 key stays 0600 and a 0644 key stays 0644. " +
+      "Also asserted: the copy is OPTIONAL, because a machine without the key must still start.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      if (resolved(context) === undefined) {
+        throw new Error("box profile show --format json --full returned no JSON");
+      }
+      // The copy rows are in the human-readable view; the JSON document carries no storage section.
+      const human = box(context, ["profile", "show", context.name], { allowFailure: true });
+      if (human.failed === true) throw new Error("box profile show refused the staged profile:\n" + human.stderr);
+      const show = human.stdout;
+      // Every status Box can print for a row, because a check that knows two of three reports a
+      // correct profile as broken: `will copy`, `already in storage`, and `absent on this host`.
+      const rows = [...show.matchAll(/copy (\S+) -> (\S+) \((will copy|already in storage|absent on this host[^)]*)\)/g)]
+        .filter((row) => /signing\//.test(row[2]));
+      if (rows.length === 0) {
+        throw new Error(
+          "the resolved profile copies no file into a signing/ folder, so git's user.signingkey names a path " +
+            "that will not exist: every commit with commit.gpgsign=true then fails",
+        );
+      }
+      const present = rows.filter((row) => row[3] !== "absent on this host" && !row[3].startsWith("absent"));
+      if (present.length === 0) {
+        return "both signing rows resolve, but this host has no key - a commit will fail here, not the profile";
+      }
+      // `will copy` means the source exists; its mode decides the copy's mode.
+      for (const row of present) {
+        const source = row[1];
+        let mode;
+        try {
+          mode = statSync(source).mode & 0o777;
+        } catch {
+          continue;
+        }
+        if ((mode & 0o077) !== 0) {
+          throw new Error(
+            source + " is mode " + mode.toString(8) + ", so the box's copy keeps those group/other bits " +
+              "(Box derives the copy as `source & 0o755 | 0o600`) and ssh-keygen refuses to sign with it. " +
+              "Run: chmod 600 " + source,
+          );
+        }
+      }
+      return present.length + " signing file(s) copy in, from sources ssh-keygen will accept";
     },
   },
   {

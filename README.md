@@ -246,7 +246,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-82 checks: 39 static, 9 render, 8 bootstrap, 17 host, 5 exec, 4 runner. A check's `why` field says what breaks
+83 checks: 39 static, 9 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -303,6 +303,23 @@ variables moves the author.
 | `[tool.<name>.storage]` | documented for a tool table's full form, but the CLI drops it from a profile |
 | `-c user.name=…` on `[tool.git] command` | loses to the environment variable above, **and** stops the tool matching: Box selects a tool by the **prefix** of the command, so `git --version` starts nothing |
 | `[tool.git.env] GIT_AUTHOR_*` | works — an `env` table overrides the pack key by key, so its `GIT_CONFIG_COUNT` and both HTTPS rewrite entries still reach git |
+
+**Signing.** Commits are signed with your own key (`ssh-ed25519`, the same one at
+`~/.agent/ssh/github_login_ed25519`), and the key is **copied into the box's storage** rather than
+granted in place — `~/.agent` is denied for every workload and Box refuses a grant that reaches a
+credential store. The copy is a `[[storage.files]]` row targeting `pi/signing/`, and
+`user.signingkey` names it through `${{ storage.pi }}`.
+
+The copy's **mode is load-bearing**: `ssh-keygen` refuses to sign with a group- or world-readable key
+(`Permissions 0644 for 'key' are too open`), and Box derives the copy's mode as
+`source & 0o755 | 0o600`. A `0600` key on the host stays `0600` and works; a `0644` key arrives `0644`
+and every commit fails. The self-test reports that as a signing failure, and
+`merged-signing-key-is-copied-and-stays-private` refuses the profile when the source is too open.
+
+**HTTPS only, on purpose.** Setting `GIT_CONFIG_COUNT` replaces the pack's value, which *drops* its two
+SSH→HTTPS rewrites. That is the intent rather than a casualty: a box cannot carry SSH (the gateway
+handles only HTTP/HTTPS, and `@box/git` refuses SSH outright), so a `git@github.com:` remote now fails
+loudly instead of being silently rewritten. Push authenticates over HTTPS through the token route.
 
 **Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
 considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`
