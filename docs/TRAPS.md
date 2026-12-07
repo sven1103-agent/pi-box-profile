@@ -1100,3 +1100,17 @@ covered by neither. `$HOME` is not a shared answer either — it resolves differ
 itself creates (`d=$(mktemp -d)`), so no path crosses the boundary. This is the same shape as trap 31:
 a tool does not run where the agent runs, and a probe that measures one of them is measuring the wrong
 thing.
+
+## 41a. The one directory the Shell is granted is the workspace
+
+Trap 41 fixed `mkdir /tmp/...` by asking the Shell to make its own directory. The next run:
+
+```
+strands-shell: mktemp: policy denied this operation on '/tmp/tmp.aaaaaa' [default-deny]
+```
+
+A bare `mktemp -d` uses `$TMPDIR`, which is `/tmp`. The Shell is granted neither `/tmp` nor `$HOME`; the
+only place it shares with git is the **workspace**. So a scratch directory is made with a relative
+template, `mktemp -d ./.pi-box-signing.XXXXXX`, and removed again.
+
+Two denials, one mistake: choosing a path for the Shell instead of asking what the Shell may write.

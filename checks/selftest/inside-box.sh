@@ -101,17 +101,19 @@ fi
 #
 # It runs only when the identity check above reached git at all: a box with no git would otherwise
 # report this as a second, unrelated failure.
-# The scratch repository is made by the BOX SHELL, in its own temporary directory. Measured, from a
-# named path under /tmp:
+# The scratch repository is made by the BOX SHELL, IN THE WORKSPACE, and removed again. Two denials got
+# it here, and both were the same mistake - choosing a path for the Shell instead of asking it:
 #
 #   strands-shell: mkdir: policy denied this operation on '/tmp/pi-box-signing-check' [default-deny]
+#   strands-shell: mktemp: policy denied this operation on '/tmp/tmp.aaaaaa' [default-deny]
 #
-# Two separate sandboxes are in play - the agent's and the Shell's - and a path one of them can write is
-# not a path the other can. Asking the Shell to make its own directory removes the question.
+# A bare `mktemp -d` uses $TMPDIR, which is /tmp, and the Shell is granted neither /tmp nor $HOME. What
+# it IS granted is the workspace, so the relative template puts the directory where git is allowed to
+# work. `rm -rf` at the end keeps it out of the operator's tree.
 if [ "$git_status" -eq 0 ]; then
     # Created inside the box's Shell, not here: $HOME in the box is a path only the box's sandbox can
     # write, so a directory made by the agent and handed over would not exist for git.
-    signed=$(via_shell 'd=$(mktemp -d) && cd "$d" && git init -q . && git commit -q --allow-empty -m signed 2>&1 && git log -1 --format=%G? 2>&1')
+    signed=$(via_shell 'd=$(mktemp -d ./.pi-box-signing.XXXXXX) || exit 1; cd $d || exit 1; git init -q . && git commit -q --allow-empty -m signed 2>&1; v=$(git log -1 --format=%G? 2>&1); cd ..; rm -rf $d; printf %s $v')
     sign_status=$?
     # `%G?` prints G for a good signature, B for a bad one, N for none, E for a key that cannot be
     # checked. Matching G exactly matters: a `*G*` pattern also matches a nickname and would report a
