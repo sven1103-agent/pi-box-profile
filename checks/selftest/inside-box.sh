@@ -101,9 +101,17 @@ fi
 #
 # It runs only when the identity check above reached git at all: a box with no git would otherwise
 # report this as a second, unrelated failure.
-sign_repo=/tmp/pi-box-signing-check
+# The scratch repository is made by the BOX SHELL, in its own temporary directory. Measured, from a
+# named path under /tmp:
+#
+#   strands-shell: mkdir: policy denied this operation on '/tmp/pi-box-signing-check' [default-deny]
+#
+# Two separate sandboxes are in play - the agent's and the Shell's - and a path one of them can write is
+# not a path the other can. Asking the Shell to make its own directory removes the question.
 if [ "$git_status" -eq 0 ]; then
-    signed=$(via_shell "rm -rf $sign_repo; mkdir -p $sign_repo && cd $sign_repo && git init -q . && git commit -q --allow-empty -m signed 2>&1 && git log -1 --format=%G? 2>&1")
+    # Created inside the box's Shell, not here: $HOME in the box is a path only the box's sandbox can
+    # write, so a directory made by the agent and handed over would not exist for git.
+    signed=$(via_shell 'd=$(mktemp -d) && cd "$d" && git init -q . && git commit -q --allow-empty -m signed 2>&1 && git log -1 --format=%G? 2>&1')
     sign_status=$?
     # `%G?` prints G for a good signature, B for a bad one, N for none, E for a key that cannot be
     # checked. Matching G exactly matters: a `*G*` pattern also matches a nickname and would report a

@@ -302,7 +302,7 @@ case $2 in
         esac ;;
     'git config --get-regexp '*' 2>&1') exit 1 ;;
     'git -c user.name=Selftest '*' 2>&1') printf 'Selftest <selftest@example.invalid> 1 +0000\\n' ;;
-    'rm -rf /tmp/pi-box-signing-check;'*) printf 'G\\n' ;;
+    'd=$(mktemp -d)'*) printf 'G\\n' ;;
     'gh --version 2>&1') printf 'gh version test\\nsecond line\\n' ;;
     'gh api user --jq .login 2>&1') printf 'fixture-user\\n' ;;
     *) printf 'unexpected box shell command: %s\\n' "$2" >&2; exit 125 ;;

@@ -1080,3 +1080,23 @@ Pi Central's own agent root keeps its key at `~/.agent/ssh/github_login_ed25519`
 **What this repository does.** The key is **copied** into the box's storage by a `[[storage.files]]` row
 and named through `${{ storage.pi }}`, so nothing is granted in place. The transport is HTTPS with the
 token route; the key is used only for signing, which never touches the network.
+
+---
+
+## 41. The agent's sandbox and the Shell's sandbox are two, and trying `/tmp` proves it
+
+The signing check failed on a path the self-test had just made:
+
+```
+FAIL  git signing: git reports 'strands-shell: mkdir: policy denied this operation on
+      '/tmp/pi-box-signing-check' [default-deny]: No permit policy matched this request.'
+```
+
+Two sandboxes are in play, and a path one can write is not a path the other can. The agent's grants cover
+the project, node, pi and the box's storage; the Shell decides each command separately, and `/tmp` is
+covered by neither. `$HOME` is not a shared answer either — it resolves differently in each.
+
+**What this repository does.** The scratch repository is made **by the Shell**, in a directory the Shell
+itself creates (`d=$(mktemp -d)`), so no path crosses the boundary. This is the same shape as trap 31:
+a tool does not run where the agent runs, and a probe that measures one of them is measuring the wrong
+thing.
