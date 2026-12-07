@@ -246,7 +246,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-83 checks: 39 static, 9 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A check's `why` field says what breaks
+84 checks: 40 static, 9 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -283,43 +283,26 @@ When you change a file, add or update a check that can fail, then re-run the sui
 A session can commit, push and use `gh`. Three pieces make that work, and the first was broken in a
 way nothing reported.
 
-**Identity.** The renderer reads your own `git config --global user.name` and `user.email` and puts them
-in `[tool.git.env]` as the four `GIT_AUTHOR_*` / `GIT_COMMITTER_*` variables. That is the *only* route
-that works, and the reason is a precedence rule:
+**Identity.** A boxed commit is authored by the **agent identity**, read from the agent tree's own
+gitconfig (`~/.agent/gitconfig` by default, or `PI_CENTRAL_AGENT_ROOT`), never from your `~/.gitconfig`.
+
+That distinction is the whole point, and getting it wrong is silent. The renderer first used
+`git config --global`, which in a plain terminal reads `~/.gitconfig` — the **human's** file — so a boxed
+commit was authored
 
 ```
-$ # with the pack's values in the environment, as every boxed git call has them
-config user.name = "Config Name"        → Box Workload <workload@example.invalid>
-config user.name plus -c user.name=…    → Box Workload <workload@example.invalid>
+Sven Fillinger <sven.fillinger@qbic.uni-tuebingen.de>
 ```
 
-git reads the environment **before** any config, and `@box/git` sets all four to `Box Workload`. So a
-config file, a copied `.gitconfig`, or `-c user.name=…` are all dead on arrival. Only replacing the
-variables moves the author.
+where the agent tree says `sven1103-agent`. Every commit would have succeeded with your work name and
+address on it. `git config --global` also follows whichever `GIT_CONFIG_GLOBAL` a shell happens to
+export, so the same checkout produced different identities depending on who ran it — the file is now
+read by `--file` with a named path.
 
-| Route | Why it fails |
-| --- | --- |
-| a copied config + a read grant on the run's storage | Box drops a grant whose path is absent, and on a **fresh** run the storage folder is created later |
-| `[tool.<name>.storage]` | documented for a tool table's full form, but the CLI drops it from a profile |
-| `-c user.name=…` on `[tool.git] command` | loses to the environment variable above, **and** stops the tool matching: Box selects a tool by the **prefix** of the command, so `git --version` starts nothing |
-| `[tool.git.env] GIT_AUTHOR_*` | works — an `env` table overrides the pack key by key, so its `GIT_CONFIG_COUNT` and both HTTPS rewrite entries still reach git |
+An **empty** identity in the agent gitconfig is refused rather than defaulted: the pack's
+`Box Workload` is a valid commit by the wrong author, and nothing reports it.
 
-**Signing.** Commits are signed with your own key (`ssh-ed25519`, the same one at
-`~/.agent/ssh/github_login_ed25519`), and the key is **copied into the box's storage** rather than
-granted in place — `~/.agent` is denied for every workload and Box refuses a grant that reaches a
-credential store. The copy is a `[[storage.files]]` row targeting `pi/signing/`, and
-`user.signingkey` names it through `${{ storage.pi }}`.
-
-The copy's **mode is load-bearing**: `ssh-keygen` refuses to sign with a group- or world-readable key
-(`Permissions 0644 for 'key' are too open`), and Box derives the copy's mode as
-`source & 0o755 | 0o600`. A `0600` key on the host stays `0600` and works; a `0644` key arrives `0644`
-and every commit fails. The self-test reports that as a signing failure, and
-`merged-signing-key-is-copied-and-stays-private` refuses the profile when the source is too open.
-
-**HTTPS only, on purpose.** Setting `GIT_CONFIG_COUNT` replaces the pack's value, which *drops* its two
-SSH→HTTPS rewrites. That is the intent rather than a casualty: a box cannot carry SSH (the gateway
-handles only HTTP/HTTPS, and `@box/git` refuses SSH outright), so a `git@github.com:` remote now fails
-loudly instead of being silently rewritten. Push authenticates over HTTPS through the token route.
+The renderer reads the agent tree read-only; it never writes it (ADR-0010).
 
 **Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
 considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`

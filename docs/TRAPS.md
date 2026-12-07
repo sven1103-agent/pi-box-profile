@@ -1114,3 +1114,31 @@ only place it shares with git is the **workspace**. So a scratch directory is ma
 template, `mktemp -d ./.pi-box-signing.XXXXXX`, and removed again.
 
 Two denials, one mistake: choosing a path for the Shell instead of asking what the Shell may write.
+
+---
+
+## 42. `git config --global` reads the human's file, and a wrong author is a successful commit
+
+A box reported:
+
+```
+PASS  git identity: Sven Fillinger <sven.fillinger@qbic.uni-tuebingen.de> 1796630686 +0100
+```
+
+The check passed because it only asked whether git *could* author a commit. The answer was yes — as the
+**operator**, not as the agent. The agent tree's `~/.agent/gitconfig` says `sven1103-agent
+<sven1103-agent@users.noreply.github.com>`. The renderer had read `git config --global`, which in a
+terminal with no `GIT_CONFIG_GLOBAL` set is `~/.gitconfig`: the human's name and work address.
+
+Two properties made this survive four earlier attempts at the identity problem:
+
+- **It is a success.** The commit is made, signed, and pushed; only the author is wrong, and no tool
+  reports an author.
+- **`--global` is ambient.** It follows whatever `GIT_CONFIG_GLOBAL` the invoking shell exports. In an
+  agent shell that is `~/.agent/gitconfig` (the right answer by accident); in a plain terminal it is
+  `~/.gitconfig` (the wrong one). The same checkout produced two identities depending on who ran it.
+
+**What this repository does.** The agent tree's gitconfig is named explicitly and read with `--file`, so
+nothing about the calling shell matters. An empty identity there is refused, because a fallback — the
+pack's `Box Workload`, or the human's name — is again a valid commit by the wrong author.
+`git-identity-comes-from-the-agent-tree-not-the-human` fails if `--global` returns or the refusal goes.

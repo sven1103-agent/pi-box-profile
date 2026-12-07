@@ -43,5 +43,6 @@ One line per change, and the issue number when one exists.
 - Boxed commits are signed with the operator's own SSH key, copied into the box's storage, with `gpg.format`, `user.signingkey`, `commit.gpgsign` and `allowedSignersFile` set on the git tool.
 - git uses HTTPS only: the pack's SSH-to-HTTPS rewrites are dropped so an SSH remote fails loudly instead of being carried.
 - The self-test makes a signed commit in a scratch repository and reports git's own `%G?` verdict.
+- A boxed commit is authored by the agent identity from the agent tree's gitconfig, not by the operator's `~/.gitconfig`.
 
 [#1]: https://github.com/sven1103-agent/pi-box-profile/issues/1

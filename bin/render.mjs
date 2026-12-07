@@ -31,7 +31,7 @@
  *   node bin/render.mjs --projection DIR    a different projection directory
  */
 import { execFileSync } from "node:child_process";
-import { realpathSync, readFileSync } from "node:fs";
+import { realpathSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,38 +82,85 @@ function modelLine(model) {
  * commit rather than a wrong one.
  */
 /**
- * The operator's git identity, read from their own global git config.
+ * The identity a boxed commit is authored with: the AGENT's, read from the agent tree's own gitconfig.
  *
- * The identity goes into `[tool.git] command` as `-c user.name=...`, because every other route needs
- * something to exist first: a copied config file needs a grant on a storage folder that does not exist
- * on a fresh run, a tool's own storage is dropped from a profile, and `[tool.git.env]` did not reach the
- * tool. `-c` is read from git's own argv.
+ * Not the ambient `git config --global`, which was the first version and was wrong in a way that
+ * matters. Benign part: in a terminal whose `GIT_CONFIG_GLOBAL` is not set, that reads `~/.gitconfig`,
+ * the HUMAN's file, so a box authored commits as the human - measured, a session reported
  *
- * The values are read here rather than written into the template: a hardcoded name would ship one
- * person's identity to everyone who copies this repository. An empty one is refused by git, so a
- * machine with no `user.name` falls back to the pack's own values - a wrong author, which is what
- * this whole exercise was fixing, but better than a repository nobody can commit to.
+ *   Sven Fillinger <sven.fillinger@qbic.uni-tuebingen.de>
  *
- * `git config --global` is asked with `GIT_CONFIG_NOSYSTEM=1`, so it reads the operator's config and
- * nothing else.
+ * where the agent tree says `sven1103-agent`. That would have put the operator's work address on every
+ * boxed commit, silently, and the whole point of an agent identity (ADR-0010) is that the box cannot
+ * act as the human.
+ *
+ * So the file is named explicitly and `--file` reads it, because `--global` follows whichever
+ * GIT_CONFIG_GLOBAL happens to be set in the shell that ran this - ambient state, which is exactly what
+ * a renderer must not depend on. The path follows `docs/AGENT-SETUP.md`: `~/.agent` is the agent root
+ * when it carries one of its marker files, and `PI_CENTRAL_AGENT_ROOT` overrides it for a tree kept
+ * somewhere else.
+ *
+ * An EMPTY identity is refused rather than defaulted. A fallback (the pack's `Box Workload`, or the
+ * human's name) is a valid commit by the wrong author, and nothing reports it - which is how this
+ * survived four earlier attempts at the problem.
  */
 export function gitIdentity(env = process.env) {
-  const ask = (key) => {
+  const agents = [
+    env.PI_CENTRAL_AGENT_ROOT,
+    join(env.HOME ?? "", ".agent"),
+  ].filter((candidate) => typeof candidate === "string" && candidate !== "");
+
+  for (const root of agents) {
+    const gitconfig = join(root, "gitconfig");
+    let exists;
     try {
-      return execFileSync("git", ["config", "--global", key], {
-        encoding: "utf8",
-        timeout: 10_000,
-        stdio: ["ignore", "pipe", "ignore"],
-        env: { ...env, GIT_CONFIG_NOSYSTEM: "1" },
-      }).trim();
+      exists = statSync(gitconfig).isFile();
     } catch {
-      return "";
+      continue;
     }
-  };
-  return {
-    name: ask("user.name") || "Box Workload",
-    email: ask("user.email") || "workload@example.invalid",
-  };
+    if (!exists) continue;
+    // The marker files that make a directory an agent tree rather than a stray folder.
+    const isTree = ["agent.keychain-db", "gitconfig", "gh", "ssh"].some((marker) => {
+      try {
+        statSync(join(root, marker));
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!isTree) continue;
+    const read = (key) => readConfigValue(gitconfig, key, env);
+    const name = read("user.name");
+    const email = read("user.email");
+    if (name === "" || email === "") {
+      throw new Error(
+        "the agent gitconfig " + gitconfig + " names no user.name or user.email. A boxed commit would then " +
+          "fall back to the pack's `Box Workload` or to the human's identity, and nothing would report it. " +
+          "Add a [user] section there; see docs/AGENT-SETUP.md.",
+      );
+    }
+    return { name, email, source: gitconfig };
+  }
+
+  throw new Error(
+    "no agent gitconfig found. Looked for " + agents.map((root) => join(root, "gitconfig")).join(" and ") +
+      ". A box authored by nobody, or by the human, is worse than one that will not start - see " +
+      "docs/AGENT-SETUP.md, or set PI_CENTRAL_AGENT_ROOT.",
+  );
+}
+
+/** One value out of a gitconfig file, read with `--file` so no ambient global config is consulted. */
+function readConfigValue(gitconfig, key, env) {
+  try {
+    return execFileSync("git", ["config", "--file", gitconfig, "--get", key], {
+      encoding: "utf8",
+      timeout: 10_000,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    }).trim();
+  } catch {
+    return "";
+  }
 }
 
 /** A git identity value as one TOML string element, refused if it would break the array. */

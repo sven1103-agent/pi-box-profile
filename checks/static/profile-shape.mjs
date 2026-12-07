@@ -279,6 +279,44 @@ export const checks = [
  */
 const selftestChecks = [
   {
+    id: "git-identity-comes-from-the-agent-tree-not-the-human",
+    title: "A boxed commit is authored by the agent identity from ~/.agent/gitconfig, never by the operator's ~/.gitconfig",
+    why:
+      "Measured in a box: `PASS git identity: Sven Fillinger <sven.fillinger@qbic.uni-tuebingen.de>` - the " +
+      "HUMAN's name and work address, where the agent tree says sven1103-agent. The renderer had read " +
+      "`git config --global`, which in a terminal without GIT_CONFIG_GLOBAL is ~/.gitconfig. Nothing " +
+      "reported it: the commit succeeds and the author is wrong, which is exactly what an agent identity " +
+      "(ADR-0010) exists to prevent.",
+    kind: "static",
+    run({ root }) {
+      const render = readFileSync(join(root, "bin", "render.mjs"), "utf8");
+      /*
+       * `--global` is the defect itself, not a style choice: it reads whichever GIT_CONFIG_GLOBAL the
+       * shell that ran the renderer happens to export, so the same checkout produced two identities
+       * depending on who ran it. `--file` with a named path is the only form that answers about a
+       * specific tree.
+       */
+      if (/git"\s*,\s*\[\s*"config"\s*,\s*"--global"/.test(render) || /"config",\s*"--global"/.test(render)) {
+        throw new Error(
+          "bin/render.mjs reads `git config --global`, which follows GIT_CONFIG_GLOBAL from the " +
+            "environment - the human's ~/.gitconfig in a plain terminal. It must read the agent tree's " +
+            "gitconfig by path.",
+        );
+      }
+      if (!/"--file"/.test(render)) {
+        throw new Error("bin/render.mjs does not read a gitconfig by --file, so it cannot answer about the agent tree");
+      }
+      // The failure must be loud, because a fallback is a valid commit by the wrong author.
+      if (!/names no user\.name or user\.email/.test(render)) {
+        throw new Error(
+          "bin/render.mjs does not refuse an empty agent identity. A default there is a valid commit by " +
+            "the wrong author, which is the defect this check exists for.",
+        );
+      }
+      return "the agent gitconfig is read by path, and an empty identity is refused";
+    },
+  },
+  {
     id: "selftest-asks-git-for-the-identity-not-the-shell",
     title: "The self-test reports git's identity and errors without agent-side utilities",
     why:
