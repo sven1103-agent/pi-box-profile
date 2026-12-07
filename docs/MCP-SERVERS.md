@@ -1,0 +1,128 @@
+# How to run MCP servers in a box
+
+Box declares the servers in **your own** `~/.pi/agent/mcp.json`. The profile does not list them and does not
+need to when you add one — it turns the import on, and Box generates each server's table from your file.
+
+## Turn the import on, and understand why that line is required
+
+```toml
+[options]
+pi.import-mcp = true
+```
+
+The pack's input **defaults to false**. A profile without that line starts pi with no MCP servers at all and
+reports nothing: `box profile show` prints `pi.import-mcp "false" (default)` and lists no server, which reads
+exactly like a machine that has none.
+
+With it on, the resolved profile shows both the declaration and the file copy:
+
+```
+pi.import-mcp        "true"  (your profile)
+copy ~/.pi/agent/mcp.json -> agent/pi/mcp.json (will copy)
+mcp      playwright declared from ~/.pi/agent/mcp.json
+```
+
+Both lines are needed and do different jobs. The `mcp` line is Box's declaration: it writes the whole
+`[mcp.playwright]` table — command, environment, npm cache inside the box's storage, filesystem grants and the
+`deny` list. It does **not** put the file where pi reads it. That is the `copy` line, a `[[storage.files]]` row
+in the profile, because the pack's import targets `agent/mcp.json` while `PI_CODING_AGENT_DIR` points at
+`.../agent/pi`.
+
+Without the copy row the box reports the server as declared and the session starts with none:
+
+```
+$ PI_CODING_AGENT_DIR=/tmp/empty pi mcp list
+No MCP servers configured. Add them to /tmp/empty/mcp.json or .pi/mcp.json.
+
+$ PI_CODING_AGENT_DIR=/tmp/with-mcp pi mcp list
+playwright: connected, 25 tools (codemode, global)
+```
+
+## Add a server to your own mcp.json
+
+Edit `~/.pi/agent/mcp.json` on the host. Nothing in this repository needs to change.
+
+```json
+{ "mcpServers": { "playwright": { "command": "npx",
+  "args": ["-y", "@playwright/mcp@latest", "--isolated", "--port", "3100"] } } }
+```
+
+Then check that Box sees it:
+
+```sh
+box profile show pi-box-profile
+```
+
+A static check cannot verify this, because whether the file arrives is a property of Box's resolution.
+`the-agent-directory-receives-an-mcp-json` resolves the profile and asserts the copy target lands inside
+`PI_CODING_AGENT_DIR` and that the server is still declared. It is a `host` check, so it skips without `box`.
+
+## Pick a port inside the permitted band
+
+A server started with `--port` binds a port on this machine and the agent connects back. That connection
+leaves the box through the gateway, and no route can cover it — a route names a remote host. So the profile
+permits loopback explicitly in [`policy.dw`](../profile/policy.dw):
+
+- `localhost`, `127.0.0.1` and `::1`
+- ports **3100–3199**
+- nothing else on loopback
+
+Three measured points:
+
+- **Playwright binds `::1`, not `127.0.0.1`.** `curl 127.0.0.1:<port>` returned nothing and `curl [::1]:<port>`
+  returned 200 on the same run. A permit naming only `127.0.0.1` reads as correct and never matches.
+- **A port outside the band is denied.** Pick from it, or widen the range deliberately.
+- **Box forbids loopback at every level**, including its own maximally permissive `open` policy. This is a
+  narrow explicit exception, and `policy-grants-no-network` fails if it ever covers a non-loopback host or
+  loses either bound.
+
+To change the band, edit the one rule in [`policy.dw`](../profile/policy.dw) and re-run `bin/install.sh`.
+
+## Grant a browser the server launches
+
+An MCP server runs in **its own** sandbox. `[agent.filesystem]` grants do not reach it, and `box profile show`
+does not list a server's grants. Without a grant on the server's own table the server starts and answers, and
+then Chrome aborts before a page opens:
+
+```
+Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/
+  Versions/<v>/Libraries/libaperitif.dylib
+Reason: tried: '.../libaperitif.dylib' (blocked by sandbox)
+```
+
+Every `browser_*` tool then fails with `Target page, context or browser has been closed`, because they share
+one launch. The profile carries the grant:
+
+```toml
+[mcp.playwright.filesystem]
+read = [
+  { path = "/Applications/Google Chrome.app", optional = true, when = "macos" },
+]
+```
+
+Four measured points:
+
+- **`read` is the whole grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
+  server runs its whole toolchain through broad exec on macOS, so it states no `exec` list"*. Writing one is a
+  profile Box will not load, and `render-grants-the-browser-to-the-mcp-server-that-starts-it` refuses it first.
+- **Putting it in `[agent.filesystem]` changes nothing.** A grant there looks right, resolves, and leaves the
+  browser exactly as blocked.
+- **A bare path grants nothing on a machine without Chrome, and Box says nothing.** An absent path in a
+  server's `read` list resolves without a word; `optional = true` is what keeps the entry honest, and
+  `when = "macos"` keeps a Linux run from carrying a macOS path.
+- **The network side needs no table.** A stdio server is gateway-contained by default, so Box sets
+  `HTTPS_PROXY` for it. Chrome does not read that variable — it reads a proxy from macOS network settings — so
+  the profile asserts the default containment and does not claim more.
+  `merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` fails if a table turns
+  `contain_egress` off.
+
+A different browser needs a different path in that list. Playwright's own `--browser` and `--executable-path`
+flags are MCP *launch* options, so they belong in your `~/.pi/agent/mcp.json`, not here.
+
+## What this does not cover
+
+- A declared local server runs in the box with the keys in its own configuration, and the agent can read any
+  environment key kept in that copy. Box's own pack warns about this; it applies to servers you add later
+  without touching this repository.
+- `--isolated` and a port in the band are the shape the checks were measured against. Other flags are your
+  call, and nothing here verifies them.

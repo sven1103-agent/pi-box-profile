@@ -35,7 +35,8 @@ One line per change, and the issue number when one exists.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.
 - A README that leads with the install command and opens with what the profile is for and what it
-  closes, leaving the measured detail to `docs/TRAPS.md` and the decision records.
+  closes, with the detail split into `docs/`: install steps, a reference, the architecture, and one
+  guide each for the agent tree, git and GitHub, and MCP servers.
 
 ### Fixed
 

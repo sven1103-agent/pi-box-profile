@@ -17,14 +17,67 @@
  * claims that CAN be derived are derived here rather than restated in prose, and the ones that cannot
  * are asserted to still be present - a deleted section is as much a drift as a wrong sentence.
  *
+ * ## Why the facts are looked for across `docs/` and not only in the README
+ *
+ * A README that carries every fact is a README nobody reads. Splitting it into `docs/` moved the
+ * install flags, the keychain commands and the kind table out of the README - and the checks that
+ * pinned those facts started failing, correctly, because they were reading one file.
+ *
+ * The property each check asserts is that a READER can find the fact, not that one particular file
+ * repeats it. So `documentation()` concatenates the README with every Markdown page under `docs/` and
+ * the checks read that. A fact deleted everywhere still fails; a fact that moved is still pinned.
+ *
+ * The narrowing matters for one check only: `readme-install-command-is-the-first-thing` reads the
+ * README alone, because its whole claim is about the ORDER of the page a visitor lands on.
+ *
  * The version rule is enforced elsewhere (`bin/check-version.mjs`); this check deliberately does not
  * restate it.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { KINDS } from "../run.mjs";
 
-const readme = (root) => readFileSync(join(root, "README.md"), "utf8");
+const readFile = (root, name) => readFileSync(join(root, name), "utf8");
+
+/** Every page the documentation consists of: the README, plus everything under `docs/`, recursively. */
+function documentationPages(root) {
+  const walk = (dir, found = []) => {
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) walk(path, found);
+      else if (entry.endsWith(".md")) found.push(relative(root, path));
+    }
+    return found;
+  };
+  return walk(join(root, "docs"));
+}
+
+/**
+ * The documentation as one text, for the checks that ask "can a reader find this fact".
+ *
+ * The README is included because it is where a visitor arrives; `docs/` is included because that is
+ * where the detail lives now. Neither file is required to carry a fact on its own.
+ */
+const readme = (root) =>
+  ["README.md", ...documentationPages(root)]
+    .map((name) => readFile(root, name))
+    .join("\n\n");
+
+/** The README alone, for the checks whose claim is about the page a visitor lands on. */
+const readmeAlone = (root) => readFile(root, "README.md");
+
+/**
+ * The pages that tell a reader to DO something: everything except the records.
+ *
+ * `TRAPS.md` and `decisions/` exist to state exactly what was measured, so a shell assignment there is a
+ * citation rather than configuration. A check that asked them to avoid another project's variable names
+ * would forbid the repository from recording the evidence its own limits rest on.
+ */
+const instructions = (root) =>
+  ["README.md", ...documentationPages(root)]
+    .filter((name) => !name.includes("TRAPS.md") && !name.includes("decisions/"))
+    .map((name) => readFile(root, name))
+    .join("\n\n");
 
 /** Every `[label](path)` link that is not a URL. */
 function localLinks(text) {
@@ -36,7 +89,7 @@ function localLinks(text) {
 export const checks = [
   {
     id: "readme-documents-every-check-kind",
-    title: "The README's check-kind table names every kind the runner loads, and no kind it does not",
+    title: "The documentation carries a table row for every kind the runner loads, and no row for a kind it does not",
     why:
       "A kind added without its row is a check nobody knows runs; a row for a kind that no longer exists " +
       "sends a reader to `--kind` a name the runner refuses. The first README drifted this way within one " +
@@ -44,11 +97,18 @@ export const checks = [
     kind: "static",
     run({ root }) {
       const text = readme(root);
-      const missing = KINDS.filter((kind) => !new RegExp("`" + kind + "`").test(text));
+      /*
+       * A TABLE ROW, not a bare mention. Matching the backticked name anywhere is what let this check pass
+       * while the kind table was deleted: `exec` appears in prose about MCP sandboxes and in two trap
+       * titles, so every kind still had its backticked name in the document after the table was gone.
+       * Measured by deleting the rows and watching the old form report all six present.
+       */
+      const row = (kind) => new RegExp("^\\|\\s*`" + kind + "`\\s*\\|", "m").test(text);
+      const missing = KINDS.filter((kind) => !row(kind));
       if (missing.length > 0) {
         throw new Error(
-          "the README never names the check kind(s) " + missing.join(", ") + ". The runner loads " +
-            KINDS.length + " kinds, so the README's table is incomplete.",
+          "the documentation carries no table row for the check kind(s) " + missing.join(", ") + ". The runner " +
+            "loads " + KINDS.length + " kinds, so the table a reader picks a --kind from is incomplete.",
         );
       }
       // The count in the prose must match what the runner would report, or a reader reconciles a
@@ -88,7 +148,7 @@ export const checks = [
       const text = readme(root);
       if (!/checks\/prepare\.mjs|npm run check:host|npm run prepare/.test(text)) {
         throw new Error(
-          "the README never names checks/prepare.mjs, and 15 of the checks skip without it. Either " +
+          "the documentation never names checks/prepare.mjs, and 15 of the checks skip without it. Either " +
             "document the staging step or stop claiming the suite runs in full.",
         );
       }
@@ -105,12 +165,20 @@ export const checks = [
     kind: "static",
     run({ root }) {
       const text = readme(root);
-      const add = /security add-generic-password([^\n]*)/.exec(text);
+      /*
+       * The line must CREATE an item with a secret, so the match requires `-w` on the same line. Reading the
+       * first `add-generic-password` occurrence and testing its flags separately is what let this pass on a
+       * `create-keychain -p` line, which creates no item at all: measured by deleting the item loop and
+       * watching it report "does not pass the secret with -w" while the reader had nothing to run.
+       */
+      const add = /security add-generic-password\b[^\n]*-w\b[^\n]*/.exec(text);
       if (add === null) {
-        throw new Error("the README never shows how to create a keychain item, so a reader cannot start");
+        throw new Error(
+          "the documentation shows no `security add-generic-password ... -w` line, so a reader has no way to " +
+            "create a keychain item and the first run stops at B0113",
+        );
       }
-      if (!/-w\b/.test(add[1])) throw new Error("the add-generic-password line does not pass the secret with -w");
-      if (!/-s\b/.test(add[1])) throw new Error("the add-generic-password line names no service, so the route cannot find it");
+      if (!/-s\b/.test(add[0])) throw new Error("the add-generic-password line names no service, so the route cannot find it");
       /*
        * The services the README tells a reader to create must be the ones the routes actually name. This
        * is the check that would have caught a renamed provider: the loop would create an item nothing
@@ -141,7 +209,13 @@ export const checks = [
       "for the reader.",
     kind: "static",
     run({ root }) {
-      const text = readme(root);
+      /*
+       * `instructions`, not `readme`: a flag has to be findable where a reader looks for what to type.
+       * TRAPS.md records `--no-verify` inside a measured command line, so including it made this check
+       * pass while the flag was deleted from every page that documents it - measured by renaming the flag
+       * in INSTALL.md and REFERENCE.md and watching the check stay green.
+       */
+      const text = instructions(root);
       const missing = [];
       for (const [script, file] of [
         ["install.sh", join(root, "bin", "install.sh")],
@@ -219,16 +293,30 @@ export const checks = [
   },
   {
     id: "readme-links-resolve",
-    title: "Every relative link in the README points at a path that exists",
+    title: "Every relative link in the documentation points at a path that exists",
     why:
       "A README whose links 404 reads as abandoned, and the reader loses the one place the reasoning " +
       "lives. Splitting explanation out of the README makes this worse, not better: the links become the " +
       "only route to the measured facts.",
     kind: "static",
     run({ root }) {
-      const broken = localLinks(readme(root)).filter((target) => !existsSync(join(root, target)));
-      if (broken.length > 0) throw new Error("the README links to " + broken.join(", ") + ", which do not exist");
-      return localLinks(readme(root)).length + " local links, all present";
+      /*
+       * Resolved against the file each link appears in, not against the repository root. A `docs/` page
+       * links to its sibling as `TRAPS.md` and to the profile as `../profile/policy.dw`, and both are
+       * correct there while neither is correct from the root - which is how a link check reports a broken
+       * tree when the tree is fine.
+       */
+      const pages = ["README.md", ...documentationPages(root)];
+      const broken = [];
+      let count = 0;
+      for (const page of pages) {
+        for (const target of localLinks(readFile(root, page))) {
+          count += 1;
+          if (!existsSync(join(root, page, "..", target))) broken.push(page + " -> " + target);
+        }
+      }
+      if (broken.length > 0) throw new Error("the documentation links to paths that do not exist: " + broken.join(", "));
+      return count + " local links across " + pages.length + " pages, all present";
     },
   },
   {
@@ -266,19 +354,23 @@ export const checks = [
       "helpful has to delete a check to add it.",
     kind: "static",
     run({ root }) {
-      const text = readme(root);
-      /*
-       * Any environment variable carrying another project's name-prefix rather than this one's is the
-       * tell: `FOO_BAR_BAZ=... npm run ...` is a command for a checkout that is not this one. PI_BOX_ is
-       * this repository's own prefix and is fine.
-       */
+      const text = instructions(root);
       /*
        * pi's OWN variables are part of the subject, not a launcher's configuration. PI_CODING_AGENT_DIR
        * appears in a documented measurement of where pi reads its files, and treating it as foreign would
        * forbid the README from explaining pi's behaviour. Kept as an explicit set so the next pi variable
        * is a deliberate addition rather than a loosened rule.
        */
-      const PI_OWN_VARIABLES = new Set(["PI_CODING_AGENT_DIR"]);
+      const PI_OWN_VARIABLES = new Set([
+        "PI_CODING_AGENT_DIR",
+        /*
+         * Read by this repository's own scripts (`bin/render.mjs`, `bin/install-signing.sh`) as the agent
+         * tree's location, and named in their error messages, so a page that omits it sends a reader to a
+         * message they cannot act on. The NAME comes from another project's convention; the dependency
+         * does not, because nothing here needs that project to be installed.
+         */
+        "PI_CENTRAL_AGENT_ROOT",
+      ]);
       /*
        * The FULL variable name, not its first prefix. Filtering on the prefix `PI` was the bug: this
        * repository's own variables are `PI_BOX_*`, and everything else under `PI_` belongs to someone
@@ -471,7 +563,7 @@ export const checks = [
       "exactly how the command sinks again.",
     kind: "static",
     run({ root }) {
-      const text = readme(root);
+      const text = readmeAlone(root);
       const lines = text.split("\n");
       const command = lines.findIndex((line) => /^\s*curl -fsSL https:\/\//.test(line));
       if (command === -1) throw new Error("the README has no `curl -fsSL https://...` line to lead with");
