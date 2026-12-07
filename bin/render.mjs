@@ -184,6 +184,24 @@ function routes() {
   }
 }
 
+/**
+ * Where the box's signing material lives, as a path outside the box that exists before it starts.
+ *
+ * It CANNOT be the box's own storage, and that is measured rather than tidy: grants are resolved when a
+ * run starts and storage folders are created later in the same start-up, so a grants' path is absent at
+ * the moment it is judged and Box drops it -
+ *
+ *   dropped .../storage/<name>/default/agent/pi/signing from tool git: not on this host
+ *
+ * The tool then cannot read the key, and signing fails with "Couldn't load public key ...: No such file
+ * or directory" - a message naming the key, not the grant. `~/.local/share` is outside the box home and
+ * outside the workspace, so Box runs a program there and grants a path there; the installer writes the
+ * copies.
+ */
+export function signingDir(env = process.env) {
+  return join(env.HOME ?? "", ".local", "share", "pi-box-profile", "signing");
+}
+
 export function renderProfile(options = {}) {
   const name = options.name ?? PROFILE_NAME;
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
@@ -202,6 +220,7 @@ export function renderProfile(options = {}) {
     .replace("@@MODEL_LINE@@", modelLine(model))
     .replaceAll("@@GIT_NAME@@", identityValue(identity.name, "user.name"))
     .replaceAll("@@GIT_EMAIL@@", identityValue(identity.email, "user.email"))
+    .replaceAll("@@SIGNING_DIR@@", identityValue(signingDir(options.env), "signing directory"))
     .replaceAll("@@PROJECTION@@", dir);
 
   // A placeholder left in the output is a literal path Box will accept and copy nothing from.

@@ -150,10 +150,17 @@ deny_write = [
 #     rewrites. Restating the count therefore DROPS them. That is the intent: the box cannot carry SSH
 #     (the git pack refuses it, and the gateway handles only HTTP/HTTPS), so a `git@github.com:` remote
 #     must fail loudly rather than be quietly rewritten into something that looks like it worked.
-#   - `user.signingkey` names a COPY of the operator's key in the box's own storage, not the file in
-#     ~/.agent. The profile's [filesystem] deny closes ~/.agent for every workload, and Box refuses a
-#     grant that reaches a credential store - so granting the key in place is both forbidden and
-#     redundant. The copy is made by a [[storage.files]] row below.
+#   - `user.signingkey` names a COPY of the agent's key, made by bin/install.sh into
+#     ~/.local/share/pi-box-profile/signing - NOT the file in ~/.agent. The profile's [filesystem] deny
+#     closes ~/.agent for every workload, and Box refuses a grant that reaches a credential store, so
+#     granting the key in place is both forbidden and redundant.
+#
+#     The copy cannot live in the box's own storage: grants are resolved at start-up and storage folders
+#     are created later in the same start-up, so Box DROPS a grant whose path is absent at that moment -
+#     measured, `dropped .../storage/<name>/default/agent/pi/signing from tool git: not on this host`.
+#     Signing then fails as "Couldn't load public key ...: No such file or directory", naming the key
+#     rather than the grant. ~/.local/share is outside the box home and outside the workspace, so it
+#     exists before the box starts and both the grant and the read work.
 #
 # `ssh-keygen` refuses to sign with a private key that is group- or world-readable ("Permissions
 # 0644 for 'key' are too open"), so the copy's mode is load-bearing. Box derives it from the source:
@@ -168,6 +175,7 @@ deny_write = [
 #
 # read_file rather than read on /usr/bin: the grant is one program, not the whole folder.
 [tool.git.filesystem]
+read = ["@@SIGNING_DIR@@"]
 read_file = [
   { path = "/usr/bin/ssh-keygen", when = "macos" },
 ]
@@ -183,11 +191,11 @@ GIT_CONFIG_COUNT = "4"
 GIT_CONFIG_KEY_0 = "gpg.format"
 GIT_CONFIG_VALUE_0 = "ssh"
 GIT_CONFIG_KEY_1 = "user.signingkey"
-GIT_CONFIG_VALUE_1 = "${{ storage.pi }}/signing/github_login_ed25519"
+GIT_CONFIG_VALUE_1 = "@@SIGNING_DIR@@/github_login_ed25519"
 GIT_CONFIG_KEY_2 = "commit.gpgsign"
 GIT_CONFIG_VALUE_2 = "true"
 GIT_CONFIG_KEY_3 = "gpg.ssh.allowedSignersFile"
-GIT_CONFIG_VALUE_3 = "${{ storage.pi }}/signing/allowed_signers"
+GIT_CONFIG_VALUE_3 = "@@SIGNING_DIR@@/allowed_signers"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
 #
@@ -289,25 +297,11 @@ sync = true
 
 # --- THE SIGNING KEY, AS A COPY ----------------------------------------------
 #
-# Commits are signed with the operator's own key (ADR-0010 §4: the same key it pushes with), and
-# the key is COPIED into the box's storage rather than granted in place. Two reasons, both measured:
-# a read grant on ~/.agent is refused because that is a credential store, and the profile's own
-# [filesystem] deny closes the folder for every workload anyway - so a grant there would be both
-# rejected and beside the point. `optional = true` because a machine without the key should still
-# start: git then fails at the first signed commit, which is a clearer symptom than a refusal here.
+# Commits are signed with the AGENT identity's key - the one ~/.agent/gitconfig names as
+# user.signingkey, which is the same key it pushes with (ADR-0010 §4). bin/install.sh copies it and
+# its allowed_signers into ~/.local/share/pi-box-profile/signing, and this profile grants the git tool
+# that directory. See [tool.git.env] for why the copy is not in the box's storage.
 #
-# NOT `sync = true`: these are secrets, and re-copying them on every run buys nothing. Re-run
-# bin/install.sh after replacing the key.
-[[storage.files]]
-source = "${{ home }}/.agent/ssh/github_login_ed25519"
-target = "pi/signing/github_login_ed25519"
-optional = true
-
-[[storage.files]]
-source = "${{ home }}/.agent/ssh/allowed_signers"
-target = "pi/signing/allowed_signers"
-optional = true
-
 [[storage.files]]
 source = "@@PROJECTION@@/models.json"
 target = "pi/models.json"

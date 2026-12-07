@@ -369,11 +369,16 @@ export const checks = [
       const signingKey = entries.get("user.signingkey");
       if (signingKey === undefined) {
         offenders.push("the git config entries name no user.signingkey, so commit.gpgsign=true fails every commit");
-      } else if (!signingKey.startsWith("/") || /^\/Users\//.test(signingKey)) {
+      } else if (!signingKey.startsWith("/")) {
         offenders.push(
-          "user.signingkey is " + JSON.stringify(signingKey) + ". It must name the box's own COPY under " +
-            "${{ storage.pi }}, which renders to an absolute path under ~/.strands/box/storage - a grant or a " +
-            "path into ~/.agent is refused, because that folder is a credential store",
+          "user.signingkey is " + JSON.stringify(signingKey) + ", which is not an absolute path. git wants a " +
+            "path, not key contents, and a relative one resolves against whatever directory git runs in",
+        );
+      } else if (signingKey.startsWith(join(context.home, ".agent") + "/")) {
+        offenders.push(
+          "user.signingkey names " + JSON.stringify(signingKey) + " inside the agent tree, which the profile " +
+            "denies for every workload and Box refuses to grant (a credential store). The installer copies the " +
+            "key out; see bin/install-signing.sh",
         );
       }
 
@@ -399,73 +404,21 @@ export const checks = [
 
       if (offenders.length > 0) throw new Error(offenders.join("\n"));
       return (
-        name + " <" + email + ">, signed with the storage copy " + signingKey.split("/").slice(-1)[0] +
+        name + " <" + email + ">, signing with " + signingKey.split("/").slice(-1)[0] +
         ", and no SSH rewrite is advertised"
       );
     },
   },
   {
-    id: "merged-signing-key-is-copied-and-stays-private",
-    title: "The signing key is copied into the box's storage, from a source ssh-keygen will accept",
+    id: "merged-signing-key-is-outside-the-box-and-private",
+    title: "The signing key is granted from a path that exists before the box starts, and arrives 0600",
     why:
-      "A signing key that arrives group-readable makes `ssh-keygen` refuse to sign - measured, 'Permissions " +
-      "0644 for key are too open' - and git reports it as a failed commit rather than as a permissions " +
-      "problem, so the reader looks at the key, the passphrase and the config before the mode. Box derives " +
-      "the copy's mode as `source_mode & 0o755 | 0o600`, so a 0600 key stays 0600 and a 0644 key stays 0644. " +
-      "Also asserted: the copy is OPTIONAL, because a machine without the key must still start.",
-    kind: "host",
-    skip: skipUnlessStaged,
-    run(context) {
-      if (resolved(context) === undefined) {
-        throw new Error("box profile show --format json --full returned no JSON");
-      }
-      // The copy rows are in the human-readable view; the JSON document carries no storage section.
-      const human = box(context, ["profile", "show", context.name], { allowFailure: true });
-      if (human.failed === true) throw new Error("box profile show refused the staged profile:\n" + human.stderr);
-      const show = human.stdout;
-      // Every status Box can print for a row, because a check that knows two of three reports a
-      // correct profile as broken: `will copy`, `already in storage`, and `absent on this host`.
-      const rows = [...show.matchAll(/copy (\S+) -> (\S+) \((will copy|already in storage|absent on this host[^)]*)\)/g)]
-        .filter((row) => /signing\//.test(row[2]));
-      if (rows.length === 0) {
-        throw new Error(
-          "the resolved profile copies no file into a signing/ folder, so git's user.signingkey names a path " +
-            "that will not exist: every commit with commit.gpgsign=true then fails",
-        );
-      }
-      const present = rows.filter((row) => row[3] !== "absent on this host" && !row[3].startsWith("absent"));
-      if (present.length === 0) {
-        return "both signing rows resolve, but this host has no key - a commit will fail here, not the profile";
-      }
-      // `will copy` means the source exists; its mode decides the copy's mode.
-      for (const row of present) {
-        const source = row[1];
-        let mode;
-        try {
-          mode = statSync(source).mode & 0o777;
-        } catch {
-          continue;
-        }
-        if ((mode & 0o077) !== 0) {
-          throw new Error(
-            source + " is mode " + mode.toString(8) + ", so the box's copy keeps those group/other bits " +
-              "(Box derives the copy as `source & 0o755 | 0o600`) and ssh-keygen refuses to sign with it. " +
-              "Run: chmod 600 " + source,
-          );
-        }
-      }
-      return present.length + " signing file(s) copy in, from sources ssh-keygen will accept";
-    },
-  },
-  {
-    id: "merged-git-tool-can-execute-the-signing-program",
-    title: "The git tool's sandbox grants the ssh-keygen its own PATH names",
-    why:
-      "Measured in a box: `error: cannot run ssh-keygen: No such file or directory`, on a profile whose " +
-      "git tool had /usr/bin on its PATH. Both were true - the tool's PATH names the program and its " +
-      "sandbox grants read on git's own roots (/opt/homebrew/Cellar, /opt/homebrew/opt, the developer " +
-      "folder) and on NOT /usr/bin. So signing failed with a message that names the program, which reads " +
-      "as a missing installation rather than as a missing grant.",
+      "Two measured failures, both naming the key instead of the cause. (1) A key in the box's own storage " +
+      "cannot be granted: grants are resolved at start-up and storage folders are created later in the same " +
+      "start-up, so Box DROPS the grant - `dropped .../storage/<name>/.../signing from tool git: not on " +
+      "this host` - and signing reports `Couldn't load public key ...: No such file or directory`. (2) " +
+      "ssh-keygen refuses a private key that is group- or world-readable, so a copy that lands 0644 breaks " +
+      "signing with a message about permissions that git reports as a failed commit.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
@@ -475,42 +428,68 @@ export const checks = [
       const env = git.env ?? {};
       const filesystem = git.filesystem ?? {};
 
-      if (env.GIT_CONFIG_KEY_0 !== undefined || Object.keys(env).some((key) => key.startsWith("GIT_CONFIG_KEY_"))) {
-        // Signing is configured; make sure the program that does it can run.
-      }
-      const entries = new Map();
       const count = Number(env.GIT_CONFIG_COUNT);
+      const entries = new Map();
       for (let index = 0; index < count; index += 1) {
         const key = env["GIT_CONFIG_KEY_" + index];
         if (key !== undefined) entries.set(key, env["GIT_CONFIG_VALUE_" + index]);
       }
-      if (entries.get("gpg.format") !== "ssh") {
-        return "signing is not configured, so no signing program is needed";
+      const signingKey = entries.get("user.signingkey");
+      if (signingKey === undefined) {
+        throw new Error("no user.signingkey, so commit.gpgsign=true fails every commit");
+      }
+      if (signingKey.includes("/storage/") || /\$\{\{/.test(signingKey)) {
+        throw new Error(
+          "user.signingkey is " + signingKey + ", which lies under the box's storage or is still a " +
+            "placeholder. A grant there is dropped before the folders exist: measured, `dropped ... from tool " +
+            "git: not on this host`, and signing then reports the key as missing. Point it at a path that " +
+            "exists on the host before the box starts.",
+        );
       }
 
+      /*
+       * The grant has to cover the key, and the tool's grants are not the agent's. Read from the
+       * RENDERED profile rather than from Box's resolution, because Box drops a grant whose path is
+       * absent on THIS host - and the signing directory is created by bin/install-signing.sh, which a
+       * machine that has not installed yet has not run. A check that demanded the resolved grant would
+       * fail on exactly the machine that needs to be told to run the installer.
+       */
       const granted = [
         ...(filesystem.read ?? []),
         ...(filesystem.read_file ?? []).map((entry) => (typeof entry === "string" ? entry : entry.path)),
-      ].filter((path) => typeof path === "string");
-      const path = String(env.PATH ?? "");
-      const dirs = path.split(":").filter(Boolean);
-      const missing = [];
-      for (const dir of dirs) {
-        for (const program of ["ssh-keygen"]) {
-          const candidate = dir + "/" + program;
-          if (!existsSync(candidate)) continue;
-          const covered = granted.some((entry) => candidate === entry || candidate.startsWith(entry + "/"));
-          if (!covered) missing.push(candidate + " (on the tool's PATH, not in its grants)");
-        }
-      }
-      if (missing.length > 0) {
+        ...String(context.rendered ?? "")
+          .split("\n")
+          .filter((line) => /^(read|read_file)\s*=/.test(line.trim()) || /^\s*"/.test(line))
+          .map((line) => (/"(\/[^"]+)"/.exec(line) ?? [])[1])
+          .filter(Boolean),
+      ].filter((entry) => typeof entry === "string");
+      const covered = granted.some((entry) => signingKey === entry || signingKey.startsWith(entry + "/"));
+      if (!covered) {
         throw new Error(
-          "the git tool cannot execute " + missing.join(", ") + ". With gpg.format=ssh, git runs ssh-keygen " +
-            "to sign, and the tool's sandbox grants read on git's own roots and not on /usr/bin - measured, " +
-            "`error: cannot run ssh-keygen: No such file or directory`. Add a read_file entry for it.",
+          "no [tool.git.filesystem] grant covers " + signingKey + ". The git tool runs in its own sandbox, " +
+            "which does not inherit [agent.filesystem], so an un-granted key is unreadable even though the " +
+            "agent can see it",
         );
       }
-      return "ssh-keygen is reachable from the git tool for signing";
+
+      // The copy's mode, on this host, is what decides whether ssh-keygen will sign.
+      let mode;
+      try {
+        mode = statSync(signingKey).mode & 0o777;
+      } catch {
+        return (
+          "the grant and the config are right, but " + signingKey + " does not exist yet - run " +
+          "bin/install-signing.sh (bin/install.sh runs it), and re-run the checks"
+        );
+      }
+      if ((mode & 0o077) !== 0) {
+        throw new Error(
+          signingKey + " is mode " + mode.toString(8) + ", and ssh-keygen refuses to sign with a key that " +
+            "is group- or world-readable: `Permissions 0644 for 'key' are too open`. git reports that as a " +
+            "failed commit. Run: chmod 600 " + signingKey,
+        );
+      }
+      return "signing key granted from " + signingKey + " (mode " + mode.toString(8) + ")";
     },
   },
   {

@@ -1077,9 +1077,10 @@ Pi Central's own agent root keeps its key at `~/.agent/ssh/github_login_ed25519`
   hooks and aliases as an effect that "runs a program" — so pointing it at a wrapper would be a second
   thing to permit.
 
-**What this repository does.** The key is **copied** into the box's storage by a `[[storage.files]]` row
-and named through `${{ storage.pi }}`, so nothing is granted in place. The transport is HTTPS with the
-token route; the key is used only for signing, which never touches the network.
+**What this repository does.** The key is **copied out of the agent tree** — but NOT into the box's
+storage, which trap 44 covers: a grant under storage is dropped before the folders exist. It goes to
+`~/.local/share/pi-box-profile/signing/`, written by `bin/install-signing.sh`, and the transport is HTTPS
+with the token route. The key is used only for signing, which never touches the network.
 
 ---
 
@@ -1166,3 +1167,35 @@ is where *git* lives, and says nothing about git's helper programs. `ssh-keygen`
 `read_file` and not `read` on `/usr/bin`: the grant is one program, not the whole folder. `merged-git-tool-
 can-execute-the-signing-program` walks the tool's own PATH against its own grants, so any other helper
 that signing starts needing fails as a check rather than as a commit.
+
+---
+
+## 44. A grant under the box's storage is dropped, and signing blames the key
+
+Signing reached the key and failed on it:
+
+```
+error: Couldn't load public key .../storage/pi-box-profile-selftest/default/agent/pi/signing/github_login_ed25519:
+No such file or directory
+```
+
+The file was listed as `will copy` in the same profile. The grant that would let the **git tool** read it
+was dropped a line earlier:
+
+```
+! dropped .../storage/<name>/default/agent/pi/signing from tool git: not on this host
+```
+
+This is trap 34 arriving from a new direction, and the reason it recurs is that it looks like a mistake
+about the key rather than about ordering: grants are resolved when the run starts, storage folders are
+created later in the same start-up, so a grant whose path is under storage is judged absent and dropped.
+The agent could see the file; the tool could not.
+
+**What this repository does.** The signing material is copied **outside the box**, to
+`~/.local/share/pi-box-profile/signing/`, by `bin/install.sh` (via `bin/install-signing.sh`). That path
+exists before the box starts, so both the grant and the read work. `~/.local/share` is neither the box
+home nor the workspace, which are the two places Box refuses to run a program from and to grant a path in.
+
+The check reads the grant from the **rendered** profile rather than from Box's resolution, because Box
+drops a grant whose path is absent on the machine - and a machine that has not run the installer yet is
+exactly the machine that needs to be told so.

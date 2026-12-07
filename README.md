@@ -246,7 +246,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-85 checks: 40 static, 9 render, 8 bootstrap, 19 host, 5 exec, 4 runner. A check's `why` field says what breaks
+84 checks: 40 static, 9 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 
@@ -321,10 +321,24 @@ plaintext and pass through untouched. Do **not** write `GH_TOKEN` or `GIT_GITHUB
 a literal there replaces the placeholder Box provisions across the whole box, and the gateway then gets
 a literal string instead of a token.
 
-What this does *not* give you: SSH transport into the box, and commit **signing**. Signing needs the
-key file itself (`user.signingkey` names `~/.agent/ssh/...`), which is a read grant a profile cannot
-safely claim while that folder is closed. Commits made in a box are therefore unsigned; verify them
-by author, or sign on the host.
+What this does *not* give you is SSH **transport**. A box cannot carry it: the egress gateway handles
+only HTTP/HTTPS, and `@box/git` rewrites GitHub SSH remotes to HTTPS rather than trying. The SSH key is
+still used — for **signing**.
+
+**Commit signing.** Boxed commits are signed with the agent identity's key, the one `~/.agent/gitconfig`
+names as `user.signingkey`. `bin/install.sh` copies it and its `allowed_signers` to
+`~/.local/share/pi-box-profile/signing/` at mode `0600`, and the profile grants the git tool that
+directory. Three traps, each of which reports something other than its cause:
+
+| Trap | What you see |
+| --- | --- |
+| the key sits in the box's **storage** | `dropped … from tool git: not on this host`, then `Couldn't load public key …: No such file or directory` — grants resolve at start-up, storage folders are created later |
+| the copy is **group-readable** | `Permissions 0644 for 'key' are too open`, which git reports as a failed commit |
+| `ssh-keygen` is **not granted** | `cannot run ssh-keygen: No such file or directory`, on a tool whose `PATH` names `/usr/bin` |
+
+The key is copied rather than granted in place because `~/.agent` is denied for every workload, and Box
+refuses a grant that reaches a credential store. The self-test makes a real signed commit and reports
+git's own `%G?` verdict.
 
 ## MCP servers
 

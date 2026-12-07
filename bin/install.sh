@@ -119,6 +119,9 @@ cp "$REPO/plugin/keychain/plugin.toml" "$PLUGIN_DIR/plugin.toml"
 cp "$REPO/projection/models.json" "$PROJECTION_DIR/models.json"
 cp "$REPO/projection/auth.json" "$PROJECTION_DIR/auth.json"
 cp "$REPO/profile/policy.dw" "$PROFILE_DIR/policy.dw"
+# The signing copy is a separate step because it reads the agent tree, which this installer otherwise
+# never touches (ADR-0010), and because `--print` must not perform it.
+sh "$REPO/bin/install-signing.sh" | sed 's/^/  /' || die 'could not prepare the signing copy; a boxed commit would fail to sign'
 node "$REPO/bin/render.mjs" --name "$NAME" --projection "$PROJECTION_DIR" > "$PROFILE_DIR/profile.toml"
 
 say "profile     $PROFILE_DIR/profile.toml"
