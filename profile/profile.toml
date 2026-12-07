@@ -160,6 +160,18 @@ deny_write = [
 # `source_mode & 0o755 | 0o600` - measured in crates/cli/profile/src/storage_files.rs - so a key that
 # is 0600 on the host arrives 0600 and signing works. A key someone chmods to 0644 on the host would
 # arrive 0644 and signing would fail with that message rather than silently.
+# git runs `ssh-keygen` to sign, and the tool's sandbox grants read on git's own roots only
+# (/opt/homebrew/Cellar, /opt/homebrew/opt, the developer folder). `/usr/bin` is on the tool's PATH and
+# is NOT granted, so signing failed with a message that names the program rather than the grant:
+#
+#   error: cannot run ssh-keygen: No such file or directory
+#
+# read_file rather than read on /usr/bin: the grant is one program, not the whole folder.
+[tool.git.filesystem]
+read_file = [
+  { path = "/usr/bin/ssh-keygen", when = "macos" },
+]
+
 [tool.git.env]
 GIT_AUTHOR_NAME = "@@GIT_NAME@@"
 GIT_AUTHOR_EMAIL = "@@GIT_EMAIL@@"

@@ -40,9 +40,10 @@ One line per change, and the issue number when one exists.
 - The in-box self-test preserves Git's error output, rejects the placeholder identity, and reports which identity settings Git can read.
 - The git identity is delivered through `[tool.git.env]`, which outranks the pack's own `GIT_AUTHOR_*` values; config and `-c` both lose to them.
 - The self-test runs from a temporary directory, so a linked worktree beside the caller can no longer fail the identity check.
-- Boxed commits are signed with the operator's own SSH key, copied into the box's storage, with `gpg.format`, `user.signingkey`, `commit.gpgsign` and `allowedSignersFile` set on the git tool.
+- Boxed commits are signed with the agent identity's SSH key, copied into the box's storage, with `gpg.format`, `user.signingkey`, `commit.gpgsign` and `allowedSignersFile` set on the git tool.
 - git uses HTTPS only: the pack's SSH-to-HTTPS rewrites are dropped so an SSH remote fails loudly instead of being carried.
 - The self-test makes a signed commit in a scratch repository and reports git's own `%G?` verdict.
+- The git tool is granted `ssh-keygen`, without which signing fails with "cannot run ssh-keygen".
 - A boxed commit is authored by the agent identity from the agent tree's gitconfig, not by the operator's `~/.gitconfig`.
 
 [#1]: https://github.com/sven1103-agent/pi-box-profile/issues/1

@@ -458,6 +458,62 @@ export const checks = [
     },
   },
   {
+    id: "merged-git-tool-can-execute-the-signing-program",
+    title: "The git tool's sandbox grants the ssh-keygen its own PATH names",
+    why:
+      "Measured in a box: `error: cannot run ssh-keygen: No such file or directory`, on a profile whose " +
+      "git tool had /usr/bin on its PATH. Both were true - the tool's PATH names the program and its " +
+      "sandbox grants read on git's own roots (/opt/homebrew/Cellar, /opt/homebrew/opt, the developer " +
+      "folder) and on NOT /usr/bin. So signing failed with a message that names the program, which reads " +
+      "as a missing installation rather than as a missing grant.",
+    kind: "host",
+    skip: skipUnlessStaged,
+    run(context) {
+      const data = resolved(context);
+      if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
+      const git = data.box_toml?.tool?.git ?? {};
+      const env = git.env ?? {};
+      const filesystem = git.filesystem ?? {};
+
+      if (env.GIT_CONFIG_KEY_0 !== undefined || Object.keys(env).some((key) => key.startsWith("GIT_CONFIG_KEY_"))) {
+        // Signing is configured; make sure the program that does it can run.
+      }
+      const entries = new Map();
+      const count = Number(env.GIT_CONFIG_COUNT);
+      for (let index = 0; index < count; index += 1) {
+        const key = env["GIT_CONFIG_KEY_" + index];
+        if (key !== undefined) entries.set(key, env["GIT_CONFIG_VALUE_" + index]);
+      }
+      if (entries.get("gpg.format") !== "ssh") {
+        return "signing is not configured, so no signing program is needed";
+      }
+
+      const granted = [
+        ...(filesystem.read ?? []),
+        ...(filesystem.read_file ?? []).map((entry) => (typeof entry === "string" ? entry : entry.path)),
+      ].filter((path) => typeof path === "string");
+      const path = String(env.PATH ?? "");
+      const dirs = path.split(":").filter(Boolean);
+      const missing = [];
+      for (const dir of dirs) {
+        for (const program of ["ssh-keygen"]) {
+          const candidate = dir + "/" + program;
+          if (!existsSync(candidate)) continue;
+          const covered = granted.some((entry) => candidate === entry || candidate.startsWith(entry + "/"));
+          if (!covered) missing.push(candidate + " (on the tool's PATH, not in its grants)");
+        }
+      }
+      if (missing.length > 0) {
+        throw new Error(
+          "the git tool cannot execute " + missing.join(", ") + ". With gpg.format=ssh, git runs ssh-keygen " +
+            "to sign, and the tool's sandbox grants read on git's own roots and not on /usr/bin - measured, " +
+            "`error: cannot run ssh-keygen: No such file or directory`. Add a read_file entry for it.",
+        );
+      }
+      return "ssh-keygen is reachable from the git tool for signing";
+    },
+  },
+  {
     id: "merged-github-routes-carry-the-shapes-git-and-gh-need",
     title: "git's route is basic_auth with inject always, and the API's route is a token-prefixed header",
     why:

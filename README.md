@@ -246,7 +246,7 @@ that has Box is usually that, not a missing tool — each skip prints its reason
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-84 checks: 40 static, 9 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A check's `why` field says what breaks
+85 checks: 40 static, 9 render, 8 bootstrap, 19 host, 5 exec, 4 runner. A check's `why` field says what breaks
 silently when it stops holding, and a skip is counted separately from a pass: a run where everything
 skipped prints *"Nothing was verified"* rather than passing quietly.
 

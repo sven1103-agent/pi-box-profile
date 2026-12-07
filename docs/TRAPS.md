@@ -1142,3 +1142,27 @@ Two properties made this survive four earlier attempts at the identity problem:
 nothing about the calling shell matters. An empty identity there is refused, because a fallback — the
 pack's `Box Workload`, or the human's name — is again a valid commit by the wrong author.
 `git-identity-comes-from-the-agent-tree-not-the-human` fails if `--global` returns or the refusal goes.
+
+---
+
+## 43. A tool's `PATH` names programs its sandbox does not grant
+
+Signing a commit in a box gave:
+
+```
+error: cannot run ssh-keygen: No such file or directory
+```
+
+Both halves are true at once, which is why the message misleads. The git tool's environment carried
+`PATH=/usr/bin:/bin:/opt/homebrew/bin`, and its sandbox granted read on `/opt/homebrew/Cellar`,
+`/opt/homebrew/opt`, `/Library/Developer/CommandLineTools` and the workspace — **not `/usr/bin`**. The
+program is on the PATH the tool publishes and is not in the grants the tool enforces, so the spawn fails
+looking for a file that is right there.
+
+`@box/git`'s own grants are what shape this: it grants git's roots and the developer folder because that
+is where *git* lives, and says nothing about git's helper programs. `ssh-keygen` is one.
+
+**What this repository does.** A `[tool.git.filesystem] read_file` entry for `/usr/bin/ssh-keygen`.
+`read_file` and not `read` on `/usr/bin`: the grant is one program, not the whole folder. `merged-git-tool-
+can-execute-the-signing-program` walks the tool's own PATH against its own grants, so any other helper
+that signing starts needing fails as a check rather than as a commit.
