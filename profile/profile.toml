@@ -143,13 +143,18 @@ deny_write = [
 #      AND stops the tool from matching: Box selects a tool by the PREFIX of its command, measured as
 #      `git --version` producing no output at all.
 #
-# `GIT_CONFIG_COUNT` is REPLACED here, so every entry git needs is restated. That is deliberate and
-# it is the HTTPS half of this profile's git story:
+# `GIT_CONFIG_COUNT` is NOT set here, so the PACK's value of "2" stands, and with it its two
+# SSH->HTTPS rewrites. An earlier version of this comment claimed the opposite - that restating the
+# count dropped them so an SSH remote would "fail loudly". It did not, and the claim cost a wrong
+# diagnosis: a session reported those rewrites as active and was accused of running a stale install,
+# when it was reading a correct box. Verified against the installed pack:
 #
-#   - Setting GIT_CONFIG_COUNT REPLACES the pack's "2", and both of its entries were SSH->HTTPS
-#     rewrites. Restating the count therefore DROPS them. That is the intent: the box cannot carry SSH
-#     (the git pack refuses it, and the gateway handles only HTTP/HTTPS), so a `git@github.com:` remote
-#     must fail loudly rather than be quietly rewritten into something that looks like it worked.
+#   resources/packs/git/pack.toml:27  GIT_CONFIG_COUNT = "2"
+#   resources/packs/git/pack.toml:28  GIT_CONFIG_KEY_0 = "url.https://github.com/.insteadOf"
+#
+# The rewrites are what make a `git@github.com:` remote work over HTTPS, which is the only transport a
+# box can carry (the gateway handles HTTP/HTTPS only, and @box/git refuses SSH). Keeping them is the
+# behaviour we want; they simply arrive in git's environment rather than in the file beside it.
 #   - `user.signingkey` names a COPY of the agent's key, made by bin/install.sh into
 #     ~/.local/share/pi-box-profile/signing - NOT the file in ~/.agent. The profile's [filesystem] deny
 #     closes ~/.agent for every workload, and Box refuses a grant that reaches a credential store, so
@@ -192,10 +197,11 @@ GIT_CONFIG_GLOBAL = "@@GIT_CONFIG_FILE@@"
 # authored correctly, and every reader that asks git FOR CONFIG saw nothing. The same values in a real
 # file are visible to --list, to --show-origin, and to any child process that re-reads the config.
 #
-# The file is written by bin/install.sh from bin/gitconfig.toml, and it deliberately omits the pack's two
-# SSH->HTTPS rewrites: an SSH remote fails loudly rather than being quietly rewritten into something that
-# looks like it worked. The AUTHOR still comes from the four variables above, because git reads the
-# environment before any config; that ordering is why the identity is stated in both places.
+# The file is written by bin/install-signing.sh from bin/gitconfig.mjs, and it holds the identity, the
+# signing settings and the two gpgsign flags - not the pack's SSH->HTTPS rewrites, which keep arriving
+# through GIT_CONFIG_COUNT in the environment as described above. The AUTHOR still comes from the four
+# variables above, because git reads the environment before any config; that ordering is why the identity
+# is stated in both places.
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
 #
