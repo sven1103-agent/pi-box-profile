@@ -83,7 +83,38 @@ const instructions = (root) =>
 function localLinks(text) {
   return [...text.matchAll(/\]\(([^)\s]+)\)/g)]
     .map((found) => found[1])
-    .filter((target) => !/^[a-z]+:/i.test(target) && !target.startsWith("#"));
+    .filter((target) => !/^[a-z]+:/i.test(target) && !target.startsWith("#"))
+    /*
+     * A fragment is part of the URL, not part of the path. `../README.md#what-a-profile-is` points at a
+     * file that exists, and testing the fragment as a filename reported it as a broken link - measured on
+     * the first cross-page anchor this documentation gained.
+     */
+    .map((target) => target.split("#")[0])
+    .filter((target) => target !== "");
+}
+
+/** Every `[label](page#fragment)` link that names a fragment, as `{ page, fragment }`. */
+function anchoredLinks(text) {
+  return [...text.matchAll(/\]\(([^)\s#]+)#([^)\s]+)\)/g)]
+    .map((found) => ({ page: found[1], fragment: found[2] }))
+    .filter((link) => !/^[a-z]+:/i.test(link.page));
+}
+
+/**
+ * The heading anchors a Markdown page offers, in the form GitHub generates: lowercased, punctuation
+ * dropped, spaces to dashes. GitHub's exact rule is longer than this, so the comparison is deliberately
+ * the forgiving direction - a fragment this accepts and GitHub does not is a missed lint, while one it
+ * rejects is a false alarm about a heading that exists.
+ */
+function headingAnchors(text) {
+  return [...text.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map((found) =>
+    found[1]
+      .toLowerCase()
+      .replace(/`/g, "")
+      .replace(/[^\p{L}\p{N}\s-]/gu, "")
+      .trim()
+      .replace(/\s+/g, "-"),
+  );
 }
 
 export const checks = [
@@ -316,7 +347,32 @@ export const checks = [
         }
       }
       if (broken.length > 0) throw new Error("the documentation links to paths that do not exist: " + broken.join(", "));
-      return count + " local links across " + pages.length + " pages, all present";
+
+      /*
+       * A fragment is checked too, and separately. `../README.md#a-heading-that-was-renamed` resolves to a
+       * file that exists and lands the reader at the top of the page, which is the failure mode a
+       * path-only check cannot see: the link works and the target is gone.
+       */
+      const badAnchors = [];
+      let anchors = 0;
+      for (const page of pages) {
+        for (const link of anchoredLinks(readFile(root, page))) {
+          anchors += 1;
+          const target = join(root, page, "..", link.page);
+          if (!existsSync(target)) continue; // already reported above
+          if (!headingAnchors(readFileSync(target, "utf8")).includes(link.fragment)) {
+            badAnchors.push(page + " -> " + link.page + "#" + link.fragment);
+          }
+        }
+      }
+      if (badAnchors.length > 0) {
+        throw new Error(
+          "the documentation links to headings that no longer exist: " + badAnchors.join(", ") +
+            ". The path works, so the reader lands at the top of the page instead of at the section.",
+        );
+      }
+
+      return count + " local links and " + anchors + " heading anchors across " + pages.length + " pages, all present";
     },
   },
   {

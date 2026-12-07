@@ -24,19 +24,37 @@ Three layers do the work, and this repository re-implements none of them. Box co
 which of those decisions apply to this agent. The keychain plugin and Box's gateway inject credentials, so a
 provider key is never inside the sandbox:
 
-```
-  YOU ──────────► ~/.agent/agent.keychain-db    one item per routed provider: written once,
-                                                never readable from inside the box
-
-  THE HOST ─────► keychain-secret               Box runs this outside the sandbox, with your
-                                                sign-in; it prints the item to stdout
-
-  THE BOX ──────► pi's environment              a PLACEHOLDER under the route's variable
-                                                name, never the value itself
-
-  THE GATEWAY ──► the outgoing request          a request carrying the placeholder gets the
-                                                real token; any other request to that host
-                                                is refused, not sent
+```mermaid
+flowchart LR
+  subgraph host["HOST — your session, your sign-in"]
+    direction TB
+    kc[("keychain item<br/>one per routed provider")]
+    rd["keychain-secret<br/>the reader, on the host"]
+    kc --> rd
+  end
+  subgraph box["SANDBOX — Strands Box"]
+    direction TB
+    ph["each route's key<br/>= a placeholder"]
+    pi["pi · git · gh · MCP servers"]
+    pi --- ph
+  end
+  rd -->|secret| gw
+  ph -->|request| gw
+  gw["Box gateway<br/>does the request carry<br/>the placeholder?"]
+  gw ==>|yes: the real token| prov(["provider"])
+  gw -.->|no| no["403 blocked by<br/>egress control"]
+  classDef plain fill:#ffffff,stroke:#a8b3bd,stroke-width:1px,color:#1f2328
+  classDef key fill:#ffffff,stroke:#1f2328,stroke-width:1.5px,color:#1f2328
+  classDef gate fill:#eef2f5,stroke:#1f2328,stroke-width:2px,color:#1f2328
+  classDef deny fill:#ffffff,stroke:#a8b3bd,stroke-width:1px,stroke-dasharray:5 4,color:#57606a
+  classDef endnode fill:#eef2f5,stroke:#1f2328,stroke-width:1.5px,color:#1f2328
+  class kc key
+  class rd,ph,pi plain
+  class gw gate
+  class no deny
+  class prov endnode
+  style host fill:#fafbfc,stroke:#c3ccd4,color:#57606a
+  style box fill:#fafbfc,stroke:#c3ccd4,color:#57606a
 ```
 
 What that buys you, concretely:

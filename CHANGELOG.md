@@ -37,6 +37,8 @@ One line per change, and the issue number when one exists.
 - A README that leads with the install command and opens with what the profile is for and what it
   closes, with the detail split into `docs/`: install steps, a reference, the architecture, and one
   guide each for the agent tree, git and GitHub, and MCP servers.
+- The credential path and the reachable-host set are Mermaid figures, so both survive a rename of
+  the prose around them and neither is a hand-drawn ASCII sketch.
 
 ### Fixed
 

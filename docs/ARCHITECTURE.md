@@ -23,20 +23,8 @@ so the agent, its shell, its git tool and any MCP server it starts are each conf
 
 ## A credential passes through four hands and rests in none of them
 
-```
-  YOU ──────────► ~/.agent/agent.keychain-db    one item per routed provider: written once,
-                                                never readable from inside the box
-
-  THE HOST ─────► keychain-secret               Box runs this outside the sandbox, with your
-                                                sign-in; it prints the item to stdout
-
-  THE BOX ──────► pi's environment              a PLACEHOLDER under the route's variable
-                                                name, never the value itself
-
-  THE GATEWAY ──► the outgoing request          a request carrying the placeholder gets the
-                                                real token; any other request to that host
-                                                is refused, not sent
-```
+> The figure on the credential path is in the [README](../README.md#what-a-profile-is-and-what-this-one-decides),
+> kept in one place so the two copies cannot disagree.
 
 Inside the box, `LITELLM_API_KEY` holds a stand-in. A request built from that stand-in is completed by Box
 as it leaves; a request carrying a literal key is refused, because it never carried the stand-in. In [Box's
@@ -47,6 +35,43 @@ This is why nothing in this repository holds a secret, and why the profile can b
 `projection/models.json` must write `$VAR` rather than a key: a literal there is refused at the gateway with
 `403 blocked by egress control`, and the agent reports that as a provider error, so the message names the
 provider rather than the mistake.
+
+## A host is reachable only because a route names it
+
+Egress is refused by default and authorised line by line in
+[`projection/routes.toml`](../projection/routes.toml). The model is a destination like any other: with no
+route to it, pi starts and resolves nothing.
+
+```mermaid
+flowchart LR
+  box["the box"]
+  box ==>|"the routes this profile carries"| open
+  box -.->|"no route means no packet"| shut
+  subgraph open["REACHABLE"]
+    direction TB
+    a["three model providers<br/>litellm · openrouter · opencode"]
+    b["github.com · api.github.com<br/>codeload.github.com"]
+    c["registry.npmjs.org"]
+    d["loopback on 3100-3199<br/>an MCP server the box started"]
+  end
+  subgraph shut["REFUSED"]
+    direction TB
+    e["every other host,<br/>the model included"]
+  end
+  classDef plain fill:#ffffff,stroke:#a8b3bd,stroke-width:1px,color:#1f2328
+  classDef deny fill:#ffffff,stroke:#a8b3bd,stroke-width:1px,stroke-dasharray:5 4,color:#57606a
+  classDef src fill:#eef2f5,stroke:#1f2328,stroke-width:2px,color:#1f2328
+  class box src
+  class a,b,c,d plain
+  class e deny
+  style open fill:#fafbfc,stroke:#c3ccd4,color:#1f2328
+  style shut fill:#ffffff,stroke:#c3ccd4,color:#57606a
+```
+
+A route also decides how a credential travels: `secret.env` puts a placeholder in the session's environment
+for a program that reads a variable, and `secret.header` puts it on the outgoing request. Neither puts the
+real value in the box. A route with no `secret.ref` at all is legal and is reported at start-up — that is the
+honest state of a host a box reaches anonymously, and the npm registry is one.
 
 ## A denied path is denied for the agent's own tools, and only in one place
 
