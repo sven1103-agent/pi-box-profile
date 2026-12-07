@@ -34,6 +34,8 @@ One line per change, and the issue number when one exists.
 - Thinking levels above `off`, and the real context windows, by stating them per model in the projection.
 - A six-kind check suite: `static`, `render`, `bootstrap`, `host`, `exec` and `runner`, each stating
   what it needs and why a skip is a skip.
+- A README that leads with the install command and opens with what the profile is for and what it
+  closes, leaving the measured detail to `docs/TRAPS.md` and the decision records.
 
 ### Fixed
 
