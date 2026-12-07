@@ -121,40 +121,35 @@ deny_write = [
 # and sets PI_CODING_AGENT_DIR there. A grant on that folder would hand the agent the host's
 # auth.json, and Box refuses it anyway: a storage source may not lie in a write grant.
 
-# git's identity is delivered as a CONFIG ENTRY through the environment, which is the one route that
-# needs nothing to exist first and leaves the command alone.
+# git's identity is delivered as ENVIRONMENT VARIABLES, because nothing else outranks the pack's own.
 #
-# Three other routes were measured, and each failed differently - all three looked correct:
+# The pack sets GIT_AUTHOR_NAME and friends to `Box Workload <workload@example.invalid>`, and git reads
+# the environment BEFORE any config. Measured on git 2.56.1, with the pack's values in the environment:
 #
-#   1. A config file copied into the run's storage, the git tool granted a read on it. Box resolves
-#      grants at start-up and DROPS one whose path is absent on the host, and on a FRESH run that
-#      folder is created later in the same start-up. `dropped ... from tool git: not on this host`.
-#   2. A tool's own storage, `[tool.<name>.storage]`. Documented for a tool table's full form, and the
-#      CLI drops it from a profile, so nothing created the folder and the copy never landed.
-#   3. `-c user.name=...` on `[tool.git] command`. Git reads it, and the tool then never matches:
-#      Box selects a tool by the PREFIX of the command, so `git --version` no longer starts a table
-#      whose command is `git -c user.name=... git`. Measured in a session: `git --version` printed
-#      nothing at all. Overriding the command also costs the generated spawn permit.
+#   config user.name = "Config Name"          -> Box Workload <workload@example.invalid>
+#   config user.name plus -c user.name=...    -> Box Workload <workload@example.invalid>
+#   no identity anywhere                      -> exit 128, "Author identity unknown"
 #
-# `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` has neither problem. git reads these as extra config entries
-# from its environment, exactly as it reads `-c`, and it is what @box/git ITSELF uses to rewrite
-# github.com remotes - so the mechanism is already proven on this path. The command stays the pack's,
-# so the tool still matches `git <anything>` and Box still generates its permit.
+# So a config entry - whether written into a file or passed as `-c` - is dead on arrival here. Only
+# replacing the variables themselves moves the author. `[tool.<name>.env]` wins over the pack's value
+# per key, which is what makes that possible without restating the rest of the pack's table.
 #
-# Setting GIT_CONFIG_COUNT replaces the pack's own value of "2", which is why both of its entries are
-# repeated below. Dropping them silently turns off the HTTPS rewrite.
+# Three earlier attempts are recorded because each looked right and failed on the same rule:
+#
+#   1. A config file copied into the run's storage plus a read grant on it. Box drops a grant whose
+#      path is absent, and on a FRESH run the storage folder is created later in the same start-up.
+#   2. `[tool.<name>.storage]`, which the CLI drops from a profile - so nothing created the folder.
+#   3. `-c user.name=...` on `[tool.git] command`, which both loses to the environment variable above
+#      AND stops the tool from matching: Box selects a tool by the PREFIX of its command, measured as
+#      `git --version` producing no output at all.
+#
+# Only the four identity keys are named. An `env` table overrides key by key, so the pack's
+# GIT_CONFIG_COUNT with its two `url.https://github.com/.insteadOf` entries still reaches git.
 [tool.git.env]
-GIT_CONFIG_GLOBAL = "/dev/null"
-GIT_CONFIG_SYSTEM = "/dev/null"
-GIT_CONFIG_COUNT = "4"
-GIT_CONFIG_KEY_0 = "url.https://github.com/.insteadOf"
-GIT_CONFIG_VALUE_0 = "git@github.com:"
-GIT_CONFIG_KEY_1 = "url.https://github.com/.insteadOf"
-GIT_CONFIG_VALUE_1 = "ssh://git@github.com/"
-GIT_CONFIG_KEY_2 = "user.name"
-GIT_CONFIG_VALUE_2 = "@@GIT_NAME@@"
-GIT_CONFIG_KEY_3 = "user.email"
-GIT_CONFIG_VALUE_3 = "@@GIT_EMAIL@@"
+GIT_AUTHOR_NAME = "@@GIT_NAME@@"
+GIT_AUTHOR_EMAIL = "@@GIT_EMAIL@@"
+GIT_COMMITTER_NAME = "@@GIT_NAME@@"
+GIT_COMMITTER_EMAIL = "@@GIT_EMAIL@@"
 
 # --- STORAGE: TWO AGENT DIRECTORIES, AND WHY -------------------------------------------
 #

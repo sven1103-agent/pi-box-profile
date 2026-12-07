@@ -283,21 +283,26 @@ When you change a file, add or update a check that can fail, then re-run the sui
 A session can commit, push and use `gh`. Three pieces make that work, and the first was broken in a
 way nothing reported.
 
-**Identity.** The renderer reads your own `git config --global user.name` and `user.email` and delivers
-them as extra git config entries, `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` — the same mechanism
-`@box/git` already uses to rewrite github.com remotes. Four other routes were measured and each failed
-differently, which is why this one is worth stating:
+**Identity.** The renderer reads your own `git config --global user.name` and `user.email` and puts them
+in `[tool.git.env]` as the four `GIT_AUTHOR_*` / `GIT_COMMITTER_*` variables. That is the *only* route
+that works, and the reason is a precedence rule:
+
+```
+$ # with the pack's values in the environment, as every boxed git call has them
+config user.name = "Config Name"        → Box Workload <workload@example.invalid>
+config user.name plus -c user.name=…    → Box Workload <workload@example.invalid>
+```
+
+git reads the environment **before** any config, and `@box/git` sets all four to `Box Workload`. So a
+config file, a copied `.gitconfig`, or `-c user.name=…` are all dead on arrival. Only replacing the
+variables moves the author.
 
 | Route | Why it fails |
 | --- | --- |
 | a copied config + a read grant on the run's storage | Box drops a grant whose path is absent, and on a **fresh** run the storage folder is created later |
 | `[tool.<name>.storage]` | documented for a tool table's full form, but the CLI drops it from a profile |
-| `[tool.git.env] GIT_AUTHOR_*` | reaches `box.toml`, and `git var GIT_AUTHOR_IDENT` still exits 128 in a session |
-| `-c user.name=…` on `[tool.git] command` | git reads it, and the tool stops matching: Box selects a tool by the **prefix** of the command, so `git --version` starts nothing — and it costs the generated spawn permit |
-
-Because `GIT_CONFIG_COUNT` replaces the pack's value, this profile repeats the pack's two
-`url.https://github.com/.insteadOf` entries. Drop them and github.com remotes go back to SSH, which a
-box cannot use.
+| `-c user.name=…` on `[tool.git] command` | loses to the environment variable above, **and** stops the tool matching: Box selects a tool by the **prefix** of the command, so `git --version` starts nothing |
+| `[tool.git.env] GIT_AUTHOR_*` | works — an `env` table overrides the pack key by key, so its `GIT_CONFIG_COUNT` and both HTTPS rewrite entries still reach git |
 
 **Push, over HTTPS.** `git@github.com:` is rewritten to HTTPS by `@box/git` before SSH is ever
 considered, and `~/.ssh` is denied, so the box pushes over HTTPS. The token is the one `gh auth login`

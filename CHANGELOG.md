@@ -38,5 +38,7 @@ One line per change, and the issue number when one exists.
 ### Fixed
 
 - The in-box self-test preserves Git's error output, rejects the placeholder identity, and reports which identity settings Git can read.
+- The git identity is delivered through `[tool.git.env]`, which outranks the pack's own `GIT_AUTHOR_*` values; config and `-c` both lose to them.
+- The self-test runs from a temporary directory, so a linked worktree beside the caller can no longer fail the identity check.
 
 [#1]: https://github.com/sven1103-agent/pi-box-profile/issues/1

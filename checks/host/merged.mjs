@@ -300,15 +300,14 @@ export const checks = [
   },
   {
     id: "merged-git-identity-and-https-rewrite-both-reach-the-tool",
-    title: "GIT_CONFIG_COUNT carries the operator's identity AND the pack's two HTTPS rewrite entries",
+    title: "The git tool's own environment replaces the pack's author, and keeps the pack's HTTPS rewrite",
     why:
-      "Four delivery routes were measured for the git identity and each failed differently: a copied " +
-      "config needs a grant Box drops on a fresh run; a tool's own storage is dropped from a profile by the " +
-      "CLI; `[tool.git.env] GIT_AUTHOR_*` reached box.toml and git still exited 128; and `-c user.name=` on " +
-      "`[tool.git] command` worked for git but the tool never matched again, because Box selects a tool by " +
-      "the PREFIX of the command, so `git --version` started nothing. `GIT_CONFIG_KEY_n` is what @box/git " +
-      "itself uses. Setting GIT_CONFIG_COUNT then REPLACES the pack's value, so its two URL-rewrite entries " +
-      "have to be repeated - drop them and github.com remotes silently go back to SSH, which cannot work.",
+      "The pack sets GIT_AUTHOR_NAME to `Box Workload <workload@example.invalid>`, and git reads the " +
+      "environment BEFORE any config: measured on git 2.56.1, a config user.name AND a `-c user.name` both " +
+      "lost to it. So an identity that is not these four variables is dead on arrival, however it is " +
+      "written. Equally silent in the other direction: naming GIT_CONFIG_COUNT without the pack's two " +
+      "`url.https://github.com/.insteadOf` entries replaces them, and github.com remotes quietly go back to " +
+      "SSH, which a box cannot use.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
@@ -316,47 +315,47 @@ export const checks = [
       if (data === undefined) throw new Error("box profile show --format json --full returned no JSON");
 
       const env = data.box_toml?.tool?.git?.env ?? {};
-      const count = Number(env.GIT_CONFIG_COUNT);
-      if (!Number.isInteger(count) || count < 1) {
-        throw new Error("[tool.git.env] sets no usable GIT_CONFIG_COUNT, so no extra config entry reaches git");
-      }
+      const name = env.GIT_AUTHOR_NAME;
+      const email = env.GIT_AUTHOR_EMAIL;
+      const offenders = [];
 
-      // Every key/value pair, so a gap in the numbering is caught rather than silently truncating.
-      const entries = new Map();
-      for (let index = 0; index < count; index += 1) {
-        const key = env["GIT_CONFIG_KEY_" + index];
-        const value = env["GIT_CONFIG_VALUE_" + index];
-        if (key === undefined || value === undefined) {
-          throw new Error(
-            "GIT_CONFIG_COUNT is " + count + " and GIT_CONFIG_KEY_" + index + "/VALUE_" + index + " is missing, " +
-              "so git stops reading extra entries at the gap",
+      if (name === undefined || email === undefined) {
+        offenders.push(
+          "[tool.git.env] does not set GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, so the pack's " +
+            "`Box Workload <workload@example.invalid>` wins - measured, and it beats both a config " +
+            "user.name and a `-c user.name`",
+        );
+      } else if (/^Box\s*Workload$/i.test(name) || /@example\.invalid$/.test(email)) {
+        offenders.push(
+          "the git identity is the pack's placeholder (" + name + " <" + email + ">). bin/render.mjs reads " +
+            "the operator's git config --global; an unset value there means no [user] section on the host.",
+        );
+      }
+      for (const [who, commit] of [["GIT_COMMITTER_NAME", "GIT_AUTHOR_NAME"], ["GIT_COMMITTER_EMAIL", "GIT_AUTHOR_EMAIL"]]) {
+        if (env[who] !== env[commit]) {
+          offenders.push(
+            "[tool.git.env] sets " + who + " to " + JSON.stringify(env[who]) + " and " + commit + " to " +
+              JSON.stringify(env[commit]) + ", so a commit carries two different identities",
           );
         }
-        entries.set(key, value);
       }
 
-      const name = entries.get("user.name");
-      const email = entries.get("user.email");
-      if (name === undefined || email === undefined) {
-        throw new Error("the git config entries carry no user.name/user.email, so a commit uses the pack's author");
-      }
-      if (/^Box\s*Workload$/i.test(name) || /@example\.invalid$/.test(email)) {
-        throw new Error(
-          "the git identity is the pack's placeholder (" + name + " <" + email + ">). bin/render.mjs reads the " +
-            "operator's git config --global; an unset value there means no [user] section on the host.",
+      // The pack's value must still be there, unless the profile deliberately restates it - in which
+      // case restating it once, with the rewrite, is the point.
+      const count = env.GIT_CONFIG_COUNT;
+      if (count !== undefined && env["GIT_CONFIG_KEY_0"] !== "url.https://github.com/.insteadOf") {
+        offenders.push(
+          "GIT_CONFIG_COUNT is " + JSON.stringify(count) + " and the entries do not begin with the pack's " +
+            "`url.https://github.com/.insteadOf`, so overriding the count dropped the HTTPS rewrite and a " +
+            "github.com remote goes back to SSH",
         );
       }
 
-      const rewrite = entries.get("url.https://github.com/.insteadOf");
-      if (rewrite === undefined) {
-        throw new Error(
-          "the config entries carry no `url.https://github.com/.insteadOf`. GIT_CONFIG_COUNT replaces the " +
-            "pack's value, so its two rewrite entries must be repeated here; without them a github.com " +
-            "remote goes back to SSH, which a box cannot use.",
-        );
-      }
-
-      return "git identity " + name + " <" + email + ">, and the HTTPS rewrite is intact";
+      if (offenders.length > 0) throw new Error(offenders.join("\n"));
+      return (
+        "git carries " + name + " <" + email + "> into its sandbox, and " +
+        (count === undefined ? "the pack's own rewrite entries are untouched" : "the rewrite is restated with the count")
+      );
     },
   },
   {

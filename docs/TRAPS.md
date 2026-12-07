@@ -966,3 +966,67 @@ immediately and uses Bash built-ins to format output. On a failed author lookup 
 which identity settings are visible and retries one lookup with explicit identity options. That retry
 is a diagnostic, not a pass or a change to the profile. The fixture in `checks/static/profile-shape.mjs`
 reproduces the lost formatting with no `head` or `tr` on `PATH`.
+
+---
+
+## 37. git reads the environment before any config, and the pack fills it
+
+A self-test that passed every other property reported:
+
+```
+FAIL  git identity: git returned the pack's placeholder: Box Workload <workload@example.invalid>
+```
+
+The profile was setting the identity. It was setting it where git does not look first. Measured on git
+2.56.1, with `@box/git`'s own four variables in the environment:
+
+```console
+$ GIT_CONFIG_GLOBAL=g.cfg git var GIT_AUTHOR_IDENT          # g.cfg holds user.name = Config Name
+Config Name <config@example.invalid> 1796627740 +0100
+
+$ GIT_AUTHOR_NAME='Box Workload' GIT_AUTHOR_EMAIL='workload@example.invalid' \
+    GIT_CONFIG_GLOBAL=g.cfg git var GIT_AUTHOR_IDENT
+Box Workload <workload@example.invalid> 1796627740 +0100
+
+$ GIT_AUTHOR_NAME='Box Workload' ... git -c user.name='Dash C' -c user.email='dashc@example.invalid' var GIT_AUTHOR_IDENT
+Box Workload <workload@example.invalid> 1796627740 +0100
+```
+
+The environment wins over both config and `-c`, and the pack sets it for every git call in every box.
+Three earlier attempts at this were designed around the opposite assumption — that config outranks or
+matches the environment — and each looked correct.
+
+**What this repository does.** `[tool.git.env]` replaces the four identity variables, which is the only
+table that outranks the pack's. Nothing else is named there: an `env` table overrides key by key, so the
+pack's `GIT_CONFIG_COUNT` and its two `url.https://github.com/.insteadOf` entries still reach git.
+
+---
+
+## 38. `box run` takes the working directory from the caller, and a profile cannot set it
+
+The same self-test, run one directory away from a linked worktree:
+
+```
+FAIL  git identity: baseline (exit 128: fatal: gitfile does not point to a valid repository:
+     /Users/sven1103/git/pi-central/pi-central-release-0.18.0/.git)
+```
+
+Nothing was wrong with the worktree, the identity, or the profile. The box's agent started in the
+directory the operator ran `box run` from, git walked up from there, found a `.git` **file** that names
+metadata in a sibling checkout, and could not read the sibling — it is outside this profile's grants.
+
+A profile may not answer this:
+
+```console
+$ box profile show t
+box: error: profile.toml:447: a profile holds no `[agent] workspace`, because `box run` sets it for
+            each run
+```
+
+**What this repository does.** `bin/selftest.sh` changes into a fresh `mktemp -d` before `box run`, so
+the checks never depend on where the operator happened to be standing. A real session has the opposite
+requirement — it should start in the project — which is why this belongs in the self-test rather than in
+the profile.
+
+The general lesson is worth keeping: a self-test whose result depends on the caller's directory is
+measuring the caller.

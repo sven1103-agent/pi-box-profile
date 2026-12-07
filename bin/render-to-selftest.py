@@ -29,6 +29,10 @@ not by reading it, which is the argument for having one:
 agent every sibling kept there.
 
 `agent-args` is dropped because it names a model the self-test never calls.
+The working directory is NOT set here: a profile holds no `[agent] workspace`, because `box run` takes
+it from where the operator started the run - measured as `a profile holds no `[agent] workspace`,
+because `box run` sets it for each run`. `bin/selftest.sh` changes directory instead, which is the only
+place that choice exists.
 """
 import sys
 

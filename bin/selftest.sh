@@ -108,6 +108,16 @@ fi
 
 say 'running the in-box self-test (this starts a real box; it needs no model)'
 say ''
+# From a directory the self-test owns, because `box run` takes the agent's working directory from where
+# it was started and a PROFILE may not set one ("a profile holds no `[agent] workspace`, because `box run`
+# sets it for each run"). Started one directory away from a linked worktree, git walked up and reported
+#   fatal: gitfile does not point to a valid repository: .../pi-central-release-0.18.0/.git
+# The worktree was intact: its `.git` names metadata in a SIBLING checkout that this profile does not
+# grant, so the identity question could not be asked at all. Measured - it took a run from an unrelated
+# directory for the check to pass and show the real answer.
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/pi-box-selftest-cwd.XXXXXX")
+trap 'rm -rf "$SCRATCH"' EXIT HUP INT TERM
+cd "$SCRATCH"
 set +e
 # `--no-banner` alone still prints every B0201 disclosure line, and Box prints a page of them per
 # tool: a real run produced some four hundred lines before the first check, which reads as the command
