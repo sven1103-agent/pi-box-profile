@@ -227,7 +227,7 @@ export const checks = [
   },
   {
     id: "mcp-import-is-on",
-    title: "The profile turns on the host MCP import, so servers in ~/.pi/agent/mcp.json reach the box",
+    title: "The profile turns on the host MCP import, without which Box declares no server at all",
     why:
       "@box/pi declares the host's MCP servers only when `pi.import-mcp` is true, and the input DEFAULTS " +
       "TO FALSE. A profile that says nothing therefore starts pi in the box with no MCP servers at all, " +
