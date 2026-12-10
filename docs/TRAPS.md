@@ -470,8 +470,24 @@ measurement was taken where the box had no grant, and the fixed profile has not 
 inside another sandbox (C1). The evidence is the removed denial plus Box's own vocabulary — `fs:read` on
 the bundle, no `fs:execute` action at all — not a passing browser session.
 
+**And `read` was only half of it.** Box 0.4.1 shipped `[mcp.<name>.mach]`, and its own reference states why:
+a sandboxed process registers and looks up **no** Mach service Box does not add itself, and Chromium hands
+its ports between processes through `org.chromium.Chromium.MachPortRendezvousServer`. Chromium's Mach names
+come from the `mach` table, "not from this grant". So a profile with the bundle readable and no `mach` table
+still aborts the browser, and the failure still reads as a Playwright fault. Both tables are load-bearing and
+each one alone looks like the fix.
+
+Two limits on that table, measured on 0.4.1 through `box profile show`: a `com.apple.` entry is refused at
+resolution — ``Mach service "com.apple.windowserver.*" is refused: Apple's `com.apple.` services can reach the
+clipboard or the keychain, or open apps outside the box`` — and a `register` prefix wider than `org.chromium.*`
+is not merely untidier: holding it lets the box take any name under it before a host program, which can stop
+a Chrome outside the box from starting while the box runs.
+
+`register` and `lookup` are separate grants and both are needed; a table carrying one reads as done.
+
 **What this repository does.** `[mcp.playwright.filesystem]` carries
-`{ path = "/Applications/Google Chrome.app", optional = true, when = "macos" }`.
+`{ path = "/Applications/Google Chrome.app", optional = true, when = "macos" }`, and `[mcp.playwright.mach]`
+carries the rendezvous prefix under both `register` and `lookup`.
 
 Two details are load-bearing and both are easy to lose:
 
@@ -482,8 +498,10 @@ Two details are load-bearing and both are easy to lose:
   off would give the browser a direct connection with no gateway decision and no record.
 
 `render-grants-the-browser-to-the-mcp-server-that-starts-it` reads the rendered text and refuses a bare
-path or an `exec` list; `merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` asks Box
-for the resolved table, because the text check cannot see the merge.
+path or an `exec` list, and `render-grants-the-browser-its-mach-services` refuses a `mach` table that is
+missing either grant or widened past the rendezvous prefix.
+`merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` asks Box for the resolved table,
+for the same two properties plus the Mach grants, because the text check cannot see the merge.
 
 ---
 

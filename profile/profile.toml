@@ -356,37 +356,61 @@ read_file = [
 # grants do not reach it, and the startup report omits its grants entirely. So a browser launched by
 # Playwright is allowed by the server's table or by nothing at all.
 #
-# Measured, with `import-mcp` on and Playwright MCP on the host: the server starts and answers, then
-# Chrome aborts before a page opens, because the dynamic loader cannot read a framework library
-# inside the app bundle:
+# Measured on box 0.3.3, with `import-mcp` on and Playwright MCP on the host: the server starts and
+# answers, then Chrome aborts before a page opens, because the dynamic loader cannot read a framework
+# library inside the app bundle:
 #
 #   Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/
 #     Versions/<v>/Libraries/libaperitif.dylib
 #   Reason: tried: '.../libaperitif.dylib' (blocked by sandbox)
 #
-# `read` on the bundle is the whole grant. A `[mcp.<name>.filesystem]` table takes six lists and
-# REFUSES `exec` by name - measured, verbatim: "a stdio MCP server runs its whole toolchain through
-# broad exec on macOS, so it states no `exec` list". Chrome is started by the server, so the server's
-# broad exec already covers it; the library it loads is what was missing.
+# `read` on the bundle is the whole FILESYSTEM grant. A `[mcp.<name>.filesystem]` table takes six
+# lists and REFUSES `exec` by name - measured, verbatim: "a stdio MCP server runs its whole toolchain
+# through broad exec on macOS, so it states no `exec` list". Chrome is started by the server, so the
+# server's broad exec already covers it; the library it loads is what was missing.
 #
 # The same run also produced `fs:execute` on the bundle. There is no such action in Box's vocabulary
 # - the fixed set is fs:read, fs:write, fs:delete, fs:move and fs:other - so the grant that settles it
 # is `read` on the folder, and adding anything for execution would be naming an action Box has.
 #
+# THE FILESYSTEM GRANT IS NOT ENOUGH ON ITS OWN. Measured on box 0.4.1: with `read` on the bundle and
+# no `mach` table, Chromium still dies, because a sandboxed process may register and look up no Mach
+# service that Box does not add itself, and Chromium hands its own ports between processes through
+# `org.chromium.Chromium.MachPortRendezvousServer`. The 0.4.1 release notes name the table for it,
+# and `docs/user/config.md` states the rule: Chromium's Mach names come from the tool's `mach` table
+# "not from this grant". So both tables are load-bearing, and each one alone reads as a fix.
+#
+# `register` and `lookup` are BOTH needed and are not the same grant: register lets Chromium own the
+# name, lookup lets its other processes find it. Box refuses a bare `*`, a `*` anywhere but the end, a
+# prefix of fewer than two segments, and any entry that could match a `com.apple.` name - measured,
+# verbatim: Mach service "com.apple.windowserver.*" is refused: Apple's `com.apple.` services can
+# reach the clipboard or the keychain, or open apps outside the box. So the name here is Chromium's
+# own and cannot be widened into Apple's.
+#
+# KEEP THE PREFIX NARROW, because `register` is the sharper end: a process holding a prefix grant can
+# take any name under it before a host program does, and launchd then refuses that program. The
+# rendezvous name is the only one Playwright's browser needs; adding `org.chromium.*` would let the box
+# shadow names a Chrome outside it uses.
+#
 # NO network table here, and that is not an omission. A stdio server is contained by default:
 # `network.contain_egress = true` sets HTTPS_PROXY and SSL_CERT_FILE for it, so its connections are
 # gateway decisions. Chrome is NOT configured from that variable - it reads a proxy from macOS
 # network settings, not from HTTPS_PROXY - so what this profile can honestly claim is the filesystem
-# grant and the default containment. `checks/host/merged.mjs` asserts the first and that no table
-# turns the second off.
+# grant, the Mach grant, and the default containment. `checks/host/merged.mjs` asserts all three.
 #
-# `when` and `optional` are both inert rather than tidy: the path is checked on Linux, where it is
-# absent, and Box accepts an absent path anyway. Say so rather than imply the guard does work.
+# `when` and `optional` on the path are both inert rather than tidy: the path is checked on Linux,
+# where it is absent, and Box accepts an absent path anyway. Say so rather than imply the guard does
+# work. The `mach` table has no `when`: Box accepts it on Linux and ignores it, which is cheaper than
+# a guard that does nothing.
 
 [mcp.playwright.filesystem]
 read = [
   { path = "/Applications/Google Chrome.app", optional = true, when = "macos" },
 ]
+
+[mcp.playwright.mach]
+register = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
+lookup = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
 
 # --- ROUTES ---------------------------------------------------------------------------
 #

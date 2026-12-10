@@ -100,9 +100,30 @@ read = [
 ]
 ```
 
-Four measured points:
+**That grant alone is not enough on macOS.** A sandboxed process may register and look up no Mach service
+that Box does not add itself, and Chromium hands its own ports between processes through
+`org.chromium.Chromium.MachPortRendezvousServer`. So the profile also carries the table Box's own reference
+gives for it:
 
-- **`read` is the whole grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
+```toml
+[mcp.playwright.mach]
+register = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
+lookup = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
+```
+
+Six measured points:
+
+- **`register` and `lookup` are different grants, and Chromium needs both.** One lets it own the rendezvous
+  name, the other lets its own processes resolve it. A table with one of the two reads as a fix and leaves
+  half the handoff refused.
+- **Keep the prefix narrow.** `register` is the sharper end: a process holding a prefix grant can take any
+  name under it before a host program does, and launchd then refuses that program. `org.chromium.*` would let
+  the box shadow names a Chrome outside it uses, so the entry names the rendezvous service and stops.
+- **A `com.apple.` entry is refused outright**, in any letter case, because Apple's services reach the
+  clipboard, the keychain, and app launch. Measured on box 0.4.1: `Mach service "com.apple.windowserver.*" is
+  refused: Apple's com.apple. services can reach the clipboard or the keychain, or open apps outside the box`.
+  The profile would not load at all.
+- **`read` is the FILESYSTEM half of the grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
   server runs its whole toolchain through broad exec on macOS, so it states no `exec` list"*. Writing one is a
   profile Box will not load, and `render-grants-the-browser-to-the-mcp-server-that-starts-it` refuses it first.
 - **Putting it in `[agent.filesystem]` changes nothing.** A grant there looks right, resolves, and leaves the
