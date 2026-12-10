@@ -808,14 +808,16 @@ export const checks = [
   },
   {
     id: "merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained",
-    title: "Box keeps the Chrome read grant on the MCP server's own table, and leaves contain_egress on",
+    title: "Box keeps the Chrome read grant and both Chromium Mach grants on the MCP server's own table, and leaves contain_egress on",
     why:
-      "The render check reads this repository's text; only Box knows what the merge produces. Two properties " +
-      "have to survive it. The grant must land in the server's filesystem table, because a stdio server's " +
+      "The render check reads this repository's text; only Box knows what the merge produces. Three properties " +
+      "have to survive it. The filesystem grant must land in the server's own table, because a stdio server's " +
       "sandbox does not inherit the agent's grants - measured, an agent-side grant leaves Chrome blocked and " +
-      "the startup report does not list a server's grants at all. And the server must stay gateway-contained: " +
-      "`contain_egress` defaults to true and sets HTTPS_PROXY, so a table that turns it off would give the " +
-      "browser direct network access with no gateway decision and no record.",
+      "the startup report does not list a server's grants at all. The Mach grants must land there too, and on " +
+      "the resolved table rather than in the template: a `mach` table Box dropped for a reason it reports " +
+      "elsewhere would read as fixed in a diff and abort the browser at runtime. And the server must stay " +
+      "gateway-contained: `contain_egress` defaults to true and sets HTTPS_PROXY, so a table that turns it off " +
+      "would give the browser direct network access with no gateway decision and no record.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
@@ -874,6 +876,35 @@ export const checks = [
         );
       }
 
+      /*
+       * The MACH grant, read from the resolved table exactly as the Chrome grant is. The filesystem grant
+       * alone is what the 0.3.3 measurement showed insufficient: on 0.4.1 Chromium aborts on its own
+       * rendezvous port unless the server may register and look up the name. Asked of Box rather than of the
+       * repository's text, because a `mach` table on some other table - or one Box dropped - would read as a
+       * grant in a diff and be nothing at runtime.
+       */
+      const mach = table?.mach ?? {};
+      for (const key of ["register", "lookup"]) {
+        const entries = Array.isArray(mach[key]) ? mach[key] : [];
+        if (entries.length === 0) {
+          throw new Error(
+            "the resolved `[mcp.playwright.mach]` table has no `" + key + "` grant. On macOS a sandboxed " +
+              "process registers and looks up no Mach service Box does not add itself, so Chromium aborts on " +
+              "its own rendezvous port with the Chrome bundle fully readable - and the failure reads as a " +
+              "Playwright fault. `register` and `lookup` are separate grants; Chromium needs both.",
+          );
+        }
+        for (const entry of entries) {
+          if (!/^org\.chromium\.Chromium\.MachPortRendezvousServer\.\*$/.test(entry)) {
+            throw new Error(
+              "the resolved `[mcp.playwright.mach]` `" + key + "` grant names " + JSON.stringify(entry) +
+                ", which is not the narrow Chromium rendezvous prefix. A wider `register` prefix lets the box " +
+                "take names a Chrome outside it uses, so the host browser can fail to start while the box runs.",
+            );
+          }
+        }
+      }
+
       const contain = table?.network?.contain_egress;
       if (contain === false) {
         throw new Error(
@@ -881,8 +912,8 @@ export const checks = [
             "gateway decision, no credential injection and no record. The profile asserts the default instead.",
         );
       }
-      return "playwright holds the Chrome read grant and stays gateway-contained (contain_egress " +
-        (contain === undefined ? "defaults to true" : String(contain)) + ")";
+      return "playwright holds the Chrome read grant, both Chromium Mach grants, and stays gateway-contained " +
+        "(contain_egress " + (contain === undefined ? "defaults to true" : String(contain)) + ")";
     },
   },
 ];

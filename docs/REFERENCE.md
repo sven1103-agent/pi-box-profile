@@ -137,13 +137,13 @@ reach a host, and Box generates that permit itself.
 | Kind | Count | Needs |
 | --- | --- | --- |
 | `static` | 40 | nothing |
-| `render` | 9 | node |
+| `render` | 10 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-84 in total.
+85 in total.
 
 ## npm scripts
 

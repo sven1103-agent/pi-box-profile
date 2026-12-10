@@ -325,4 +325,71 @@ export const checks = [
       return "Chrome granted to the MCP server's own sandbox, optional and macOS-only, with no exec list";
     },
   },
+  {
+    id: "render-grants-the-browser-its-mach-services",
+    title: "The Chromium rendezvous services sit in [mcp.playwright.mach], narrow and with both grants",
+    why:
+      "The filesystem grant is only half of what a browser needs on macOS. A sandboxed process may register " +
+      "and look up no Mach service Box does not add itself, and Chromium hands its own ports between " +
+      "processes through org.chromium.Chromium.MachPortRendezvousServer. Box's own reference states the rule " +
+      "and gives this table: Chromium's Mach names come from the tool's `mach` table, not from the filesystem " +
+      "grant. So a profile with the Chrome read grant and no mach table still aborts the browser, and the " +
+      "failure reads as a Playwright fault. `register` and `lookup` are separate grants and both are needed: " +
+      "one lets Chromium own the name, the other lets its own processes find it.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home });
+      const table = /^\[mcp\.playwright\.mach\]\s*$/m.exec(text);
+      if (table === null) {
+        throw new Error(
+          "the rendered profile has no [mcp.playwright.mach] table. On macOS a sandboxed process may register " +
+            "and look up no Mach service Box does not add itself, so Chromium aborts on its own rendezvous " +
+            "port even with the Chrome bundle readable - and every browser_* tool then fails as if Playwright " +
+            "were broken.",
+        );
+      }
+      const after = text.slice(table.index);
+      const nextTable = /^\[/m.exec(after.slice(1));
+      const body = nextTable === null ? after : after.slice(0, nextTable.index + 1);
+
+      /*
+       * Both keys, not either. Measured on the Box 0.4.1 release notes and docs/user/config.md: register
+       * lets the process take the name, lookup lets another process resolve it, and Chromium needs each for
+       * a different half of the handoff.
+       */
+      for (const key of ["register", "lookup"]) {
+        const list = new RegExp("^" + key + "\\s*=\\s*\\[([^\\]]*)\\]", "m").exec(body);
+        if (list === null) {
+          throw new Error(
+            "[mcp.playwright.mach] has no `" + key + "` list. Both are separate grants and Chromium needs " +
+              "each: `register` lets it own the rendezvous name, `lookup` lets its own processes find it.",
+          );
+        }
+        const entries = list[1].split(",").map((entry) => entry.trim()).filter(Boolean);
+        if (entries.length === 0) {
+          throw new Error("[mcp.playwright.mach] `" + key + "` is empty, so it grants nothing");
+        }
+        /*
+         * Every entry must be the rendezvous prefix and nothing wider. A `register` grant that covers
+         * org.chromium.* lets the box shadow every name a Chrome outside it uses, so the host browser can
+         * fail to start while the box runs - the cost Box's own containment page states for a wide prefix.
+         */
+        for (const entry of entries) {
+          const name = /^"([^"]*)"$/.exec(entry)?.[1];
+          if (name === undefined) {
+            throw new Error("[mcp.playwright.mach] `" + key + "` holds a value that is not a quoted string: " + entry);
+          }
+          if (!/^org\.chromium\.Chromium\.MachPortRendezvousServer\.\*$/.test(name)) {
+            throw new Error(
+              "[mcp.playwright.mach] `" + key + "` names " + name + ", which is not the narrow Chromium " +
+                "rendezvous prefix. Keep it to org.chromium.Chromium.MachPortRendezvousServer.*: a wider " +
+                "`register` prefix lets the box take names a Chrome outside it uses, and a `com.apple.` name is " +
+                "refused by Box outright.",
+            );
+          }
+        }
+      }
+      return "Chromium granted both rendezvous grants, narrow and macOS-only by Box's own handling";
+    },
+  },
 ];
