@@ -17,13 +17,26 @@
  * to hold is not "GitHub is up" but "the bootstrapper hands `install.sh` a tree it can use".
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-/** A throwaway HOME, removed by the caller. */
+/**
+ * A throwaway HOME, removed by the caller.
+ *
+ * It carries an AGENT TREE from the start. `bin/install.sh` renders the installable profile, which reads
+ * the operator's git identity and refuses without one - correctly, because a placeholder identity is a
+ * valid commit by the wrong author. The check's subject is the five locations an install writes, not the
+ * identity, so the tree is a fixture with a reserved `.invalid` address rather than a real person's.
+ */
 function freshHome() {
-  return mkdtempSync(join(tmpdir(), "pi-box-home-"));
+  const home = mkdtempSync(join(tmpdir(), "pi-box-home-"));
+  mkdirSync(join(home, ".agent"), { recursive: true });
+  writeFileSync(
+    join(home, ".agent", "gitconfig"),
+    "[user]\n\tname = bootstrap fixture\n\temail = bootstrap-fixture@install-check.invalid\n",
+  );
+  return home;
 }
 
 /**
