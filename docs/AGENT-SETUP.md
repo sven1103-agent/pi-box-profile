@@ -24,8 +24,15 @@ ssh/                 key material
 export PI_CENTRAL_AGENT_ROOT=$HOME/.agent-tree
 ```
 
-The renderer reads the tree and never writes it. `[filesystem] deny` closes `~/.agent` for every workload in
-the box, which is why the signing key is copied out of it rather than granted in place.
+The renderer reads the tree and never writes it.
+
+`[filesystem] deny` closes `~/.agent` for every workload in the box, which is why the signing key is
+copied out of it rather than granted in place.
+
+**Only an installable render needs the tree.** `npm run check:static` runs on a machine that has never
+installed anything, and renders the profile's shape with a marked stand-in identity instead; the `host`
+checks, which resolve a real profile through Box, need it like any install does. A CI runner therefore
+writes a fixture tree with a `runner.invalid` address rather than a person's identity.
 
 ## The identity in gitconfig
 

@@ -149,6 +149,20 @@ export function gitIdentity(env = process.env) {
   );
 }
 
+/**
+ * The identity a SHAPE-ONLY render substitutes, for a machine with no agent tree.
+ *
+ * Kept here rather than in the checks so a caller has one definition, and marked in both fields so it
+ * cannot pass for an operator: `shape-only.invalid` is a reserved TLD, and the name says what it is. A
+ * profile rendered with this is not installable, and no check may assert on the ellipsis being an
+ * identity.
+ */
+export const SHAPE_ONLY_IDENTITY = Object.freeze({
+  name: "shape-only render",
+  email: "shape-only@shape-only.invalid",
+  source: "(shape-only stand-in, no agent tree)",
+});
+
 /** One value out of a gitconfig file, read with `--file` so no ambient global config is consulted. */
 function readConfigValue(gitconfig, key, env) {
   try {
@@ -232,7 +246,19 @@ export function renderProfile(options = {}) {
   }
   const dir = resolve(options.projection ?? projectionDir(options.home));
   const model = "model" in options ? options.model : DEFAULT_MODEL;
-  const identity = gitIdentity();
+  /*
+   * A caller may ask for the SHAPE rather than an installable profile. `static` and `render` checks run
+   * on a fresh runner with no agent tree, and they are about the template, the placeholder fill and the
+   * table order - none of which is the operator's name or email. Their contract is "runs anywhere,
+   * offline", and reading an identity they do not assert made that contract false: every check in both
+   * kinds died at start-up on CI with "no agent gitconfig found", which is why that job was red on
+   * `main` for days and no property was checked at all.
+   *
+   * The stand-ins are MARKED so no check can mistake them for a real identity, and `gitIdentity` still
+   * refuses an absent tree for every real caller: `bin/install.sh`, `checks/prepare.mjs` (which stages a
+   * profile the host checks resolve through Box) and `bin/gitconfig.mjs` all render with it.
+   */
+  const identity = options.identity ?? gitIdentity();
 
   const template = readFileSync(join(ROOT, "profile", "profile.toml"), "utf8");
   const rendered = template

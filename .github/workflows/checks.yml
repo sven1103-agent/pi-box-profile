@@ -31,6 +31,13 @@ jobs:
           node-version: ${{ matrix.node }}
       # No `npm ci`: the repository has no dependencies, by design. A profile whose checks need a
       # package tree is a profile nobody can verify from a fresh clone.
+      #
+      # NO AGENT TREE IS CREATED HERE, and that is the point of the job. `static` and `render` assert
+      # properties of the template, the renderer and the merge - none of which is the operator's name or
+      # email - so they run on a machine that has never installed anything. Their checks render the
+      # SHAPE with a marked stand-in. This job used to die at start-up instead, because the runner built
+      # an installable profile for every kind and found no `~/.agent/gitconfig`; it was red on `main`
+      # for days and checked nothing at all.
       - name: Checks
         run: node checks/run.mjs --kind static --kind render
       - name: Version agreement
@@ -92,6 +99,20 @@ jobs:
           # The reader's own variable. Named here rather than relying on the default, so the checks exercise
           # the override path a real installation with keys elsewhere would use.
           echo "PI_BOX_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      # The agent tree the HOST checks need. Rendering an installable profile reads the operator's git
+      # identity from here and refuses when it is absent - deliberately, because a boxed commit authored
+      # by a placeholder is a valid commit by the wrong author. A runner has no such tree, so this job
+      # writes one, with a marked fixture identity rather than a real person's.
+      - name: Provision the agent tree
+        run: |
+          set -eu
+          mkdir -p "$HOME/.agent"
+          cat > "$HOME/.agent/gitconfig" <<'EOF'
+          [user]
+          	name = ci fixture
+          	email = ci-fixture@runner.invalid
+          EOF
 
       - name: Stage the profile
         run: node checks/prepare.mjs --clean
