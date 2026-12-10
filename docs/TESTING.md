@@ -11,6 +11,13 @@ npm run check:static    # static and render: offline, any OS, no dependencies
 That is the check a contributor on any platform must be able to run, and it may never acquire a dependency on
 a Mac or a Box install. It reads the repository and the renderer's output.
 
+It also needs **no agent tree**. `render` renders the profile's SHAPE with a marked stand-in identity
+(`SHAPE_ONLY_IDENTITY`), because the operator's name and email are not what any check in these two kinds
+asserts. The distinction is load-bearing and had to be made after it broke: the runner used to build an
+installable profile for *every* kind, so `static` and `render` died at start-up on a machine with no
+`~/.agent/gitconfig` and checked nothing. `render-still-refuses-a-real-render-with-no-agent-tree` keeps the
+exemption honest — a real render, the one `bin/install.sh` performs, still refuses.
+
 For every kind — including the ones that need Box — the runner is the same program:
 
 ```sh
@@ -48,13 +55,13 @@ npm run check:host          # prepare --clean, then the host and exec kinds
 | Kind | Needs | Answers |
 | --- | --- | --- |
 | `static` | nothing | does the repository contradict itself |
-| `render` | node | does the renderer produce what the checks assume |
+| `render` | node, no agent tree | does the renderer produce what the checks assume |
 | `bootstrap` | node, macOS, `sh` | does the install a reader types write all five locations, and clean up after itself |
-| `host` | `box`, a keychain, a staged profile, `pi` for one check | does Box agree with the profile, does a real run resolve every key, and is a boxed commit signed |
+| `host` | `box`, a keychain, a staged profile, an agent tree, `pi` for one check | does Box agree with the profile, does a real run resolve every key, and is a boxed commit signed |
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-85 checks: 40 static, 10 render, 8 bootstrap, 18 host, 5 exec, 4 runner. Every check declares an `id`, a
+86 checks: 40 static, 11 render, 8 bootstrap, 18 host, 5 exec, 4 runner. Every check declares an `id`, a
 `title` and a `why`; the `why` says what breaks silently when the check stops holding.
 
 `exec` is the kind that makes the rest mean anything: it breaks a staged fixture on purpose and asserts Box

@@ -8,14 +8,68 @@
  *
  * Falsification: delete the leftover-placeholder guard in bin/render.mjs and remove one
  * `.replace(...)` call; the first check fails with the placeholder's name.
+ *
+ * ## Why these render the shape and not an installation
+ *
+ * `render` is the kind that must run on a fresh machine - no Box, no keychain, and on CI no agent tree.
+ * An installation needs the operator's identity from `~/.agent/gitconfig`, which a fresh runner has none
+ * of, so rendering the INSTALLABLE profile here made the kind's contract false: every check in `static`
+ * and `render` died at start-up with "no agent gitconfig found", before a single property was checked.
+ * The identity is passed as `SHAPE_ONLY_IDENTITY` instead, and it is deliberately marked so no check can
+ * mistake it for an operator's. `render-still-refuses-a-real-render-with-no-agent-tree` asserts the
+ * renderer still REFUSES a real render with no tree, so the stand-in has not become a silent fallback.
  */
-import { renderProfile, projectionDir, DEFAULT_MODEL, PROFILE_NAME } from "../../bin/render.mjs";
+import { renderProfile, projectionDir, DEFAULT_MODEL, PROFILE_NAME, SHAPE_ONLY_IDENTITY } from "../../bin/render.mjs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 
 export const checks = [
+  {
+    id: "render-still-refuses-a-real-render-with-no-agent-tree",
+    title: "A render that would be installed refuses to run when no agent tree holds the operator's identity",
+    why:
+      "Every check in this file renders the SHAPE, with a marked stand-in, so the kind can run on a fresh " +
+      "machine. That exemption is one call away from becoming a fallback: if `gitIdentity()` were ever " +
+      "allowed to return a default, a boxed commit would be authored by a placeholder and nothing would " +
+      "report it - the failure this repository already recorded for the pack's `Box Workload`. So the " +
+      "refusal is asserted from a subprocess with no tree, rather than assumed.",
+    kind: "render",
+    run({ root }) {
+      const emptyHome = mkdtempSync(join(os.tmpdir(), "pi-box-no-tree-"));
+      const env = {
+        ...process.env,
+        HOME: emptyHome,
+        PI_CENTRAL_AGENT_ROOT: "",
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+      };
+      try {
+        execFileSync(process.execPath, [join(root, "bin", "render.mjs"), "--name", "pi-box-profile"], {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 30_000,
+          stdio: ["ignore", "pipe", "pipe"],
+          env,
+        });
+        throw new Error(
+          "bin/render.mjs rendered a profile with no agent tree. A real render must refuse: a placeholder " +
+            "identity is a valid commit by the wrong author, and nothing reports it.",
+        );
+      } catch (error) {
+        if (error.status === undefined) throw error; // our own throw, not the subprocess
+        const stderr = String(error.stderr ?? "");
+        if (!/no agent gitconfig found/.test(stderr)) {
+          throw new Error(
+            "bin/render.mjs failed with no agent tree, but not for the identity: " + stderr.trim().slice(0, 400),
+          );
+        }
+        return "a real render still refuses an absent agent tree, naming what it looked for";
+      } finally {
+        rmSync(emptyHome, { recursive: true, force: true });
+      }
+    },
+  },
   {
     id: "render-leaves-no-placeholder",
     title: "A rendered profile carries no @@PLACEHOLDER@@, so no path is called @@PROJECTION@@",
@@ -24,7 +78,7 @@ export const checks = [
       "copies nothing from it. pi then starts with no models, and the message names no file.",
     kind: "render",
     run({ home }) {
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       const leftover = /@@[A-Z_]+@@/.exec(text);
       if (leftover !== null) throw new Error("rendered output still contains " + leftover[0]);
       return "no placeholder in the output";
@@ -39,7 +93,7 @@ export const checks = [
       "would resolve against the project folder instead.",
     kind: "render",
     run({ home }) {
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       const sources = [...text.matchAll(/^source\s*=\s*"([^"]+)"/gm)].map((found) => found[1]);
       const offenders = [];
       for (const source of sources) {
@@ -72,7 +126,7 @@ export const checks = [
       "second directory it populates itself.",
     kind: "render",
     run({ home }) {
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       if (!/PI_CODING_AGENT_DIR\s*=\s*"\$\{\{ storage\.pi \}\}"/.test(text)) {
         throw new Error(
           "no [agent.env] PI_CODING_AGENT_DIR line naming ${{ storage.pi }}. Without it the agent reads the " +
@@ -105,7 +159,7 @@ export const checks = [
       "here does not take the choice away.",
     kind: "render",
     run({ home }) {
-      const withModel = renderProfile({ home });
+      const withModel = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       const line = /^agent-args\s*=\s*\[([^\]]*)\]/m.exec(withModel)?.[1];
       if (line === undefined) throw new Error("the rendered profile names no model, so pi takes the first in models.json");
       if (!/"--model"/.test(line)) throw new Error("agent-args does not pass --model: " + line);
@@ -113,7 +167,7 @@ export const checks = [
         throw new Error("agent-args does not name the default model " + DEFAULT_MODEL);
       }
 
-      const without = renderProfile({ home, model: undefined });
+      const without = renderProfile({ home, model: undefined, identity: SHAPE_ONLY_IDENTITY });
       if (/^agent-args\s*=/m.test(without)) {
         throw new Error("--no-model still renders an agent-args line, so the escape hatch does nothing");
       }
@@ -128,7 +182,7 @@ export const checks = [
       "header even when the template was right. The result is a key sunk into the wrong table.",
     kind: "render",
     run({ home }) {
-      const lines = renderProfile({ home }).split("\n");
+      const lines = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY }).split("\n");
       const firstTable = lines.findIndex((line) => /^\s*\[/.test(line));
       const offenders = [];
       lines.forEach((line, index) => {
@@ -152,7 +206,7 @@ export const checks = [
       const routes = readFileSync(join(root, "projection", "routes.toml"), "utf8");
       const names = [...routes.matchAll(/^\[egress\.([A-Za-z0-9_-]+)\]/gm)].map((found) => found[1]);
       if (names.length === 0) throw new Error("projection/routes.toml declares no route at all");
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       const missing = names.filter((name) => !text.includes("[egress." + name + "]"));
       if (missing.length > 0) throw new Error("the rendered profile lost " + missing.join(", "));
       for (const variable of [...routes.matchAll(/^secret\.env\s*=\s*"([^"]+)"/gm)].map((found) => found[1])) {
@@ -174,12 +228,25 @@ export const checks = [
       // The invariant under test is about the SCRIPT entry point, so the check has to run the script
       // rather than call the function: an import cannot reproduce a mangled argv[1].
       const script = join(root, "bin", "render.mjs");
+      /*
+       * The script is run as a PROGRAM, so it takes the real path through `gitIdentity()` and needs an
+       * agent tree - which a fresh runner has none of. Rather than teach the renderer a flag that skips
+       * the check it exists for, this builds the tree it needs. The invariant under test is the
+       * main-module guard, and it does not care whose identity is in the file.
+       */
+      const tree = mkdtempSync(join(os.tmpdir(), "pi-box-render-tree-"));
+      writeFileSync(
+        join(tree, "gitconfig"),
+        "[user]\n\tname = render-entry-point check\n\temail = render-entry-point@shape-only.invalid\n",
+      );
+      const treeEnv = { ...process.env, PI_CENTRAL_AGENT_ROOT: tree };
       const run = (cwd, path) =>
         execFileSync(process.execPath, [path, "--name", "pi-box-profile"], {
           cwd,
           encoding: "utf8",
           timeout: 30_000,
           stdio: ["ignore", "pipe", "pipe"],
+          env: treeEnv,
         });
       const direct = run(root, script);
       if (direct.trim() === "") {
@@ -210,6 +277,7 @@ export const checks = [
         );
       } finally {
         rmSync(linkRoot, { recursive: true, force: true });
+        rmSync(tree, { recursive: true, force: true });
       }
       if (linked !== direct) {
         throw new Error(
@@ -232,7 +300,7 @@ export const checks = [
       "mode 000: the same frame, crypto/bio/bss_file.c:73. A regression here is a box that starts and dies.",
     kind: "render",
     run({ home }) {
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       const rows = [...text.matchAll(/\{\s*path\s*=\s*"(\/opt\/homebrew\/etc\/openssl@\d+\/openssl\.cnf)"[^}]*\}/g)];
       if (rows.length === 0) {
         throw new Error(
@@ -283,7 +351,7 @@ export const checks = [
       "therefore looks right and changes nothing.",
     kind: "render",
     run({ home }) {
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       /*
        * The FORM is what is checked, not the path: a bare folder under read would grant the bundle on a
        * machine that has no Chrome, and Box does not refuse an absent path - measured, an absent path in a
@@ -338,7 +406,7 @@ export const checks = [
       "one lets Chromium own the name, the other lets its own processes find it.",
     kind: "render",
     run({ home }) {
-      const text = renderProfile({ home });
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
       const table = /^\[mcp\.playwright\.mach\]\s*$/m.exec(text);
       if (table === null) {
         throw new Error(

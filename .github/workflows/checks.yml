@@ -31,6 +31,13 @@ jobs:
           node-version: ${{ matrix.node }}
       # No `npm ci`: the repository has no dependencies, by design. A profile whose checks need a
       # package tree is a profile nobody can verify from a fresh clone.
+      #
+      # NO AGENT TREE IS CREATED HERE, and that is the point of the job. `static` and `render` assert
+      # properties of the template, the renderer and the merge - none of which is the operator's name or
+      # email - so they run on a machine that has never installed anything. Their checks render the
+      # SHAPE with a marked stand-in. This job used to die at start-up instead, because the runner built
+      # an installable profile for every kind and found no `~/.agent/gitconfig`; it was red on `main`
+      # for days and checked nothing at all.
       - name: Checks
         run: node checks/run.mjs --kind static --kind render
       - name: Version agreement
@@ -86,12 +93,46 @@ jobs:
           security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
           # One item per route, with the service the route names. A value that is not a key, because
           # nothing in this repository may hold one and nothing here calls a provider.
-          for service in litellm openrouter opencode-go-private; do
+          # `gh:github.com` is the item BOTH github routes read, and it is spelled with the account `gh`
+          # itself uses. Without it the two route checks fail on a missing item, which says nothing about
+          # the profile.
+          for service in litellm openrouter opencode-go-private gh:github.com; do
             security add-generic-password -s "$service" -a "$(whoami)" -w "ci-fixture-not-a-key" "$KEYCHAIN"
           done
           # The reader's own variable. Named here rather than relying on the default, so the checks exercise
           # the override path a real installation with keys elsewhere would use.
           echo "PI_BOX_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      # The agent tree the HOST checks need. Rendering an installable profile reads the operator's git
+      # identity from here and refuses when it is absent - deliberately, because a boxed commit authored
+      # by a placeholder is a valid commit by the wrong author. A runner has no such tree, so this job
+      # writes one, with a marked fixture identity rather than a real person's.
+      - name: Provision the agent tree
+        run: |
+          set -eu
+          mkdir -p "$HOME/.agent/ssh" "$HOME/.pi/agent"
+          cat > "$HOME/.agent/gitconfig" <<'EOF'
+          [user]
+          	name = ci fixture
+          	email = ci-fixture@runner.invalid
+          EOF
+          # A throwaway signing key, because bin/install-signing.sh is what lays the copies into
+          # ~/.local/share/pi-box-profile/signing and the two grant checks read their arrival. Its
+          # subject is that a key COPY arrives at mode 600 and is readable by ssh-keygen, not whose key.
+          ssh-keygen -t ed25519 -f "$HOME/.agent/ssh/github_login_ed25519" -N '' -q \
+            -C 'ci-fixture@runner.invalid'
+          printf '%s %s\n' "$(whoami)" \
+            "$(cat "$HOME/.agent/ssh/github_login_ed25519.pub")" > "$HOME/.agent/ssh/allowed_signers"
+          sh bin/install-signing.sh
+          # The host MCP config the import reads. A recorded local server needs no real program: Box
+          # declares it and generates its table, which is what the MCP checks resolve.
+          cat > "$HOME/.pi/agent/mcp.json" <<'EOF'
+          {
+            "mcpServers": {
+              "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated"] }
+            }
+          }
+          EOF
 
       - name: Stage the profile
         run: node checks/prepare.mjs --clean

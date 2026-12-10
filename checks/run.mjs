@@ -131,17 +131,29 @@ export async function runOne(check, context) {
 export async function context() {
   const home = process.env.HOME;
   const name = process.env.PI_BOX_PROFILE_NAME ?? "pi-box-profile";
-  const { renderProfile, projectionDir, DEFAULT_MODEL, PROFILE_NAME } = await import("../bin/render.mjs");
+  const { renderProfile, projectionDir, DEFAULT_MODEL, PROFILE_NAME, SHAPE_ONLY_IDENTITY } = await import("../bin/render.mjs");
+
+  /*
+   * `rendered` is the profile AS IT WOULD BE INSTALLED, so it needs the operator's identity from the
+   * agent tree. Only one `host` check reads it, and `host` already skips without a staged profile - so
+   * rendering it eagerly made the WHOLE RUNNER refuse on a fresh machine, before any kind was chosen.
+   * That is the opposite of what `static` and `render` promise, and it is why the CI job was red on
+   * `main`: every check in both kinds died at start-up with "no agent gitconfig found".
+   *
+   * So it is a getter. A kind that never reads it never renders it, and the stand-in used by
+   * `static`/`render` is marked as such rather than being a default identity.
+   */
   return {
     root: ROOT,
     home,
     name,
-    /** The profile as it would be installed. Never read from ~/.strands, which may not exist. */
-    rendered: renderProfile({ name, home }),
     projectionDir: projectionDir(home),
     defaultModel: DEFAULT_MODEL,
     profileName: PROFILE_NAME,
     machine,
+    get rendered() {
+      return renderProfile({ name, home, identity: SHAPE_ONLY_IDENTITY });
+    },
   };
 }
 

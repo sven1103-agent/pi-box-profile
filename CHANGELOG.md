@@ -27,6 +27,8 @@ One line per change, and the issue number when one exists.
   identity, the SSH key and `gh` unusable in a box.
 - The check suite strips `node_modules/.bin` from the PATH it hands Box, so `npm run check:host` and a
   plain `node` run agree.
+- `npm run check:static` runs on a machine with no agent tree, so the offline kinds no longer die at
+  start-up with "no agent gitconfig found" before checking anything.
 - The `@box/gh` pack is listed, without which every `gh` call is refused as "No permit policy matched".
 - The keychain reader decodes the `go-keyring-base64:` wrapper that `gh auth login` stores, so the box
   sends a real token to github.com instead of the wrapper.
