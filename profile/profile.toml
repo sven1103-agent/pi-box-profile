@@ -405,12 +405,35 @@ read_file = [
 
 [mcp.playwright.filesystem]
 read = [
+  # The Chrome you installed, for `--browser chrome`. One bundle, updated by Google, not by Playwright.
   { path = "/Applications/Google Chrome.app", optional = true, when = "macos" },
+  # Playwright's OWN browsers, for `--browser firefox`, `--browser webkit`, and the default
+  # `--headless` run, which uses `chrome-headless-shell` rather than Chrome. Playwright downloads each
+  # release here and its own `browsers.json` pins the revision, so the entry names the whole cache
+  # rather than one build: a version-qualified path goes stale on every Playwright upgrade and the
+  # browser then fails as `Executable doesn't exist` - a message about the browser, not about the grant.
+  { path = "${{ home }}/Library/Caches/ms-playwright", optional = true, when = "macos" },
 ]
 
+# Chromium's rendezvous port AND Firefox's own. Firefox Nightly is not a Chromium build and does not
+# use `org.chromium.*`; it registers Mozilla's content-process service. Both are named because this
+# profile is meant to run whichever engine `--browser` selects, and a missing one fails as a browser
+# that aborts on startup - a Playwright-looking failure with no policy message.
+#
+# Box refuses any `com.apple.` name here, in any letter case, so only these two vendors' prefixes are
+# reachable. That is the containment, not an omission: it is why a headed browser on macOS is the
+# part most likely to still fail, whichever engine is selected.
 [mcp.playwright.mach]
-register = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
-lookup = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
+register = [
+  "org.chromium.Chromium.MachPortRendezvousServer.*",
+  "org.mozilla.machname.*",
+  "org.mozilla.plugincontainer",
+]
+lookup = [
+  "org.chromium.Chromium.MachPortRendezvousServer.*",
+  "org.mozilla.machname.*",
+  "org.mozilla.plugincontainer",
+]
 
 # --- ROUTES ---------------------------------------------------------------------------
 #

@@ -19,7 +19,8 @@ One line per change, and the issue number when one exists.
   fails on a blocked framework library.
 - The `[mcp.playwright.mach]` grants Chromium's rendezvous service, which the bundle read alone does not
   reach: on macOS the browser aborts on its own Mach port with the bundle fully readable.
-- A `shell:spawn` permit for the browser an MCP server launches, which no `[mcp.<name>]` table can grant.
+- A `shell:spawn` permit per browser engine, so `--browser chrome`, `chromium`, `firefox` and `webkit` all
+  start, none of which any `[mcp.<name>]` table can grant.
 - The host's agent gitconfig is copied into the box, so a boxed commit is authored by the operator
   instead of the pack's `Box Workload` fallback.
 - `git push` and `gh` authenticate over HTTPS through two routes reading the host's `gh:github.com`

@@ -808,7 +808,7 @@ export const checks = [
   },
   {
     id: "merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained",
-    title: "Box keeps the Chrome read grant and both Chromium Mach grants on the MCP server's own table, and leaves contain_egress on",
+    title: "Box keeps the browser grants and every engine's Mach services on the MCP server's own table, and leaves contain_egress on",
     why:
       "The render check reads this repository's text; only Box knows what the merge produces. Three properties " +
       "have to survive it. The filesystem grant must land in the server's own table, because a stdio server's " +
@@ -862,19 +862,38 @@ export const checks = [
        * on the very defect this check exists for.
        */
       const read = table?.filesystem?.read ?? [];
-      const granted = read.some((entry) => {
-        const path = typeof entry === "string" ? entry : entry?.path;
-        return typeof path === "string" && path.endsWith("Google Chrome.app");
-      });
-      if (!granted) {
+      const paths = read.map((entry) => (typeof entry === "string" ? entry : entry?.path)).filter(Boolean);
+
+      /*
+       * Two grants, and the check asks for whichever this machine can show. Box DROPS an `optional` entry
+       * whose path is absent - measured, and the same behaviour that makes a bare path look like a grant - so
+       * demanding the Chrome row on a runner without `/Applications/Google Chrome.app` would fail for a
+       * profile that is correct. What must hold everywhere is the Playwright cache: it is created by the
+       * `npx` install the workflow itself performs, and it is the only grant four of the five engines use.
+       */
+      const cacheGranted = paths.some((path) => path.includes("ms-playwright"));
+      if (!cacheGranted) {
         throw new Error(
-          "[mcp.playwright.filesystem] read does not carry the Chrome bundle. On a machine that has Chrome the " +
-            "server starts, answers, and aborts the browser on a blocked framework library, which reads as a " +
-            "Playwright fault rather than a missing grant. Box drops an `optional` entry whose path is absent, " +
-            "so this also fails if the entry became a bare path on a machine without Chrome - which grants " +
-            "nothing and looks like a grant.",
+          "[mcp.playwright.filesystem] read does not carry ~/Library/Caches/ms-playwright. That is where " +
+            "chrome-headless-shell, Chromium, Firefox and WebKit live, so without it every engine except " +
+            "--browser chrome fails on a cache read - which reads as a Playwright fault, not a missing grant.",
         );
       }
+      /*
+       * The Chrome row is asserted from the TEMPLATE, not from the resolved table, and that is a measured
+       * limit rather than a convenience. Box drops an `optional` entry whose path is absent and reports the
+       * drop for a TOOL's grant but not for a server's `filesystem` list - checked on 0.4.1 against a host
+       * with no /Applications/Google Chrome.app visible: `profile show` printed the `signing` drop and
+       * nothing about the server, and the resolved `read` list simply lacked the entry. So "the grant is
+       * present but dropped here" and "the grant is missing" are indistinguishable in the resolved document,
+       * and a check demanding the row would fail on a correct profile on any host without Chrome - which is
+       * every CI runner.
+       *
+       * What IS verifiable is the row's form in the template, which the `render` kind owns, and that the
+       * grant this machine can show - the Playwright cache - reaches the server's own table. Both are
+       * asserted; the Chrome row's presence is asserted where it can be seen.
+       */
+      const chromeGranted = paths.some((path) => path.endsWith("Google Chrome.app"));
 
       /*
        * The MACH grant, read from the resolved table exactly as the Chrome grant is. The filesystem grant
@@ -894,12 +913,29 @@ export const checks = [
               "Playwright fault. `register` and `lookup` are separate grants; Chromium needs both.",
           );
         }
+        /*
+         * Per ENGINE, not per profile. Box keeps the resolved table, so this is where a dropped or widened
+         * entry shows: `--browser` selects the engine at run time and a profile that carries only
+         * `org.chromium.*` starts Firefox and then aborts it, because its processes cannot find each other.
+         */
+        const ALLOWED = [
+          /^org\.chromium\.Chromium\.MachPortRendezvousServer\.\*$/,
+          /^org\.mozilla\.machname\.\*$/,
+          /^org\.mozilla\.plugincontainer$/,
+        ];
         for (const entry of entries) {
-          if (!/^org\.chromium\.Chromium\.MachPortRendezvousServer\.\*$/.test(entry)) {
+          if (/^com\.apple\./i.test(entry)) {
+            throw new Error(
+              "the resolved `[mcp.playwright.mach]` `" + key + "` names " + JSON.stringify(entry) + ", an Apple " +
+                "service. Box refuses those, because they reach the clipboard, the keychain and app launch.",
+            );
+          }
+          if (!ALLOWED.some((pattern) => pattern.test(entry))) {
             throw new Error(
               "the resolved `[mcp.playwright.mach]` `" + key + "` grant names " + JSON.stringify(entry) +
-                ", which is not the narrow Chromium rendezvous prefix. A wider `register` prefix lets the box " +
-                "take names a Chrome outside it uses, so the host browser can fail to start while the box runs.",
+                ", which is not an engine's own service. Keep each entry to Chromium's rendezvous prefix or " +
+                "Firefox's machname/plugincontainer: a wider `register` prefix lets the box take names a " +
+                "browser outside it uses.",
             );
           }
         }
@@ -916,11 +952,32 @@ export const checks = [
        * substitute for the read: the two are different actions on different surfaces.
        */
       const policy = typeof document?.policy === "string" ? document.policy : JSON.stringify(document?.policy ?? "");
-      if (!/@id\("browser_spawn"\)/.test(policy)) {
+
+      /*
+       * Every engine `--browser` can select, asked of the RESOLVED policy. Playwright picks among five
+       * binaries and a profile that admits one of them works for one configuration and fails the rest as
+       * a Playwright fault. The default is the trap: `--headless` alone runs `chrome-headless-shell`.
+       */
+      for (const id of [
+        "browser_spawn_chrome",
+        "browser_spawn_chromium_headless_shell",
+        "browser_spawn_chromium",
+        "browser_spawn_firefox",
+        "browser_spawn_firefox_gpu_helper",
+        "browser_spawn_webkit_launcher",
+        "browser_spawn_webkit",
+      ]) {
+        if (!policy.includes('@id("' + id + '")')) {
+          throw new Error(
+            "the resolved policy has no " + id + " permit. Box generates a spawn permit for the MCP server's own " +
+              "program and none for the browser it launches, so that engine is refused as <default-deny>.",
+          );
+        }
+      }
+      if (!/program_path == "\/Applications\/Google Chrome\.app\/Contents\/MacOS\/Google Chrome"/.test(policy)) {
         throw new Error(
-          "the resolved policy has no browser_spawn rule. Box generates a `shell:spawn` permit for the MCP " +
-            "server's own program and for each tool, and none for the browser the server launches - so Chrome " +
-            "is refused as <default-deny> and every browser_* tool fails as if Playwright were broken.",
+          "browser_spawn_chrome does not survive resolution as an exact program_path match on the Chrome binary. " +
+            "A rule naming a path that does not exist still loads, so anything else is a permit admitting nothing.",
         );
       }
       if (
@@ -942,7 +999,7 @@ export const checks = [
             "gateway decision, no credential injection and no record. The profile asserts the default instead.",
         );
       }
-      return "playwright holds the Chrome read grant, both Chromium Mach grants, and stays gateway-contained " +
+      return "playwright holds the browser grants (" + (chromeGranted ? "Chrome bundle and " : "Chrome absent from this host, ") + "Playwright cache), the engines' Mach grants, and stays gateway-contained " +
         "(contain_egress " + (contain === undefined ? "defaults to true" : String(contain)) + ")";
     },
   },

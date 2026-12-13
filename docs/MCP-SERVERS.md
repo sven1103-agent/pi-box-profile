@@ -116,30 +116,43 @@ Six measured points:
 - **`register` and `lookup` are different grants, and Chromium needs both.** One lets it own the rendezvous
   name, the other lets its own processes resolve it. A table with one of the two reads as a fix and leaves
   half the handoff refused.
-- **Keep the prefix narrow.** `register` is the sharper end: a process holding a prefix grant can take any
+- **Keep each prefix narrow.** `register` is the sharper end: a process holding a prefix grant can take any
   name under it before a host program does, and launchd then refuses that program. `org.chromium.*` would let
-  the box shadow names a Chrome outside it uses, so the entry names the rendezvous service and stops.
+  the box shadow names a Chrome outside it uses, so each entry names its engine's service and stops.
+- **Firefox's services are not Chromium's.** Firefox Nightly is not a Chromium build and does not use
+  `org.chromium.*`. Read out of the shipped binary, the names it uses are `org.mozilla.machname.<pid>` for its
+  content processes and `org.mozilla.plugincontainer`, which it also lists in its own
+  `allow-shared-list`. Both are named, because `--browser firefox` selects that engine at run time.
 - **A `com.apple.` entry is refused outright**, in any letter case, because Apple's services reach the
   clipboard, the keychain, and app launch. Measured on box 0.4.1: `Mach service "com.apple.windowserver.*" is
   refused: Apple's com.apple. services can reach the clipboard or the keychain, or open apps outside the box`.
   The profile would not load at all.
-- **The browser also needs its own `shell:spawn` permit, and no table can grant it.** Box generates a
+- **Every engine needs its own `shell:spawn` permit, and no table can grant it.** Box generates a
   `shell:spawn` permit for each server's *own* program and for each `[tool]`, and nothing for a program those
-  then start. Measured on box 0.4.1 from a Pi Central session: the server started, answered, and Chrome was
-  refused as `shell:spawn /Applications/Google Chrome.app/Contents/MacOS/Google Chrome <default-deny>`.
-  `filesystem` bounds the server's own file operations, and a spawn is not one, so it belongs in `policy.dw`:
+  then start. Measured on box 0.4.1 from a Pi Central session: the server started, answered, and the browser
+  was refused as `shell:spawn <binary> <default-deny>`. `filesystem` bounds the server's own file operations
+  and a spawn is not one, so it belongs in `policy.dw` — and there is one per engine, because `--browser`
+  chooses among five binaries at run time:
 
-  ```cedar
-  @id("browser_spawn")
-  permit (principal, action == Box::Action::"shell:spawn", resource)
-  when { context.input.program_path == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" };
-  ```
+  | Selection | Binary under `~/Library/Caches/ms-playwright` |
+  | --- | --- |
+  | `--browser chrome` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` (not in the cache) |
+  | `--headless` (default) | `chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell` |
+  | `--browser chromium`, headed | `chromium-*/chrome-mac-arm64/Google Chrome for Testing.app/...` |
+  | `--browser firefox` | `firefox-*/firefox/Nightly.app/Contents/MacOS/firefox`, plus its `Nightly GPU Helper` |
+  | `--browser webkit` | `webkit-*/pw_run.sh`, which execs `webkit-*/Playwright.app/...` |
 
-  The comparison is **exact on `program_path`**. Measured: a rule naming a path that does not exist still
-  loads and resolves without a word, so a typo here is a permit that silently admits nothing — and `program`
-  would additionally admit anything else called `Google Chrome`. Three grants, then, and each one alone
-  reads as the fix: the bundle read, the Mach table, and this permit.
-- **`read` is the FILESYSTEM half of the grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
+  **The default is the trap.** Playwright's own launch code reads
+  `options.headless ? "chromium-headless-shell" : "chromium"`, so `--headless` alone runs the headless shell
+  and *not* Chrome. A profile that permits only Chrome — the first thing anyone writes — admits nothing in the
+  configuration a reader is most likely to have.
+
+  Match on the directory **prefix**, not one build. Playwright pins the revision in `browsers.json` and
+  downloads a new one on upgrade; a rule naming `chromium_headless_shell-1255` stops admitting anything the day
+  1259 arrives, and the failure is `Executable doesn't exist` — a message about the browser, which sends a
+  reader away from the policy. Every pattern therefore begins at `~/Library/Caches/ms-playwright/`, so a
+  browser installed anywhere else is still refused.
+- **`read` is the FILESYSTEM half of the grant.**- **`read` is the FILESYSTEM half of the grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
   server runs its whole toolchain through broad exec on macOS, so it states no `exec` list"*. Writing one is a
   profile Box will not load, and `render-grants-the-browser-to-the-mcp-server-that-starts-it` refuses it first.
 - **Putting it in `[agent.filesystem]` changes nothing.** A grant there looks right, resolves, and leaves the

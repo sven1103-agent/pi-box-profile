@@ -54,36 +54,80 @@ when {
   context.input.port >= 3100 && context.input.port <= 3199
 };
 
-// --- THE BROWSER AN MCP SERVER LAUNCHES -----------------------------------------------
+// --- THE BROWSERS PLAYWRIGHT ITSELF LAUNCHES ------------------------------------------
 //
-// Measured on box 0.4.1, from a Pi Central session running this profile. Playwright MCP
-// started, answered, and then tried to launch Chrome, which the box refused:
+// `--browser` selects one of four binaries, and each is a separate `shell:spawn`. Box generates none
+// of them: it permits each server's OWN program (`npx -y @playwright/mcp`), and a spawn by a program
+// that program starts is a fresh decision.
 //
-//   shell:spawn  /Applications/Google Chrome.app/Contents/MacOS/Google Chrome  <default-deny>
+//   --browser chrome    /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+//   (default, headless) ~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell
+//   --browser firefox   ~/Library/Caches/ms-playwright/firefox-*/firefox/Nightly.app/Contents/MacOS/firefox
+//                       .../gpu-helper.app/Contents/MacOS/Nightly GPU Helper        (a child of the above)
+//   --browser webkit    ~/Library/Caches/ms-playwright/webkit-*/pw_run.sh, which execs Playwright.app
 //
-// Box generates a `shell:spawn` permit for each server's OWN program - `spawn_npx -y
-// @playwright/mcp`, in this profile's resolved policy - and for each `[tool]`. It generates
-// nothing for a program that program then starts, and no `[mcp.<name>]` table can grant it:
-// `filesystem` bounds the server's own file operations, and a spawn is not one. So the browser
-// reaches a permit here or it does not start.
+// Measured on box 0.4.1: the resolved profile's browser was refused as
+// `shell:spawn <binary> <default-deny>` with only the Chrome rule present, and the Chromium default
+// run picks `chrome-headless-shell` - NOT Chrome - so the Chrome rule alone admits nothing there.
 //
-// This is the third of three grants, and each one alone reads as the fix:
-//   - `[mcp.playwright.filesystem] read` on the bundle      the dynamic loader
-//   - `[mcp.playwright.mach]` register/lookup               Chromium's own rendezvous port
-//   - this permit                                          starting the browser at all
+// The revision numbers are Playwright's (`browsers.json`) and change on every upgrade, so these match
+// on the directory PREFIX rather than one build. That is measured, not tidy: a rule pinned to
+// `chromium_headless_shell-1255` stops admitting anything the day Playwright downloads 1259, and the
+// failure is `Executable doesn't exist` - a message about the browser, which sends a reader away from
+// the policy entirely.
 //
-// `program_path` is the field, and it is compared EXACTLY. Measured: a rule naming a path that
-// does not exist still loads and resolves without a word, so a typo here is a permit that
-// silently admits nothing - the shape this repository already records for an absent `read`
-// entry. `program` is not used: Box's own generated rules pair the two, but the path alone is
-// what identifies this binary, and a rule on `program` would additionally admit anything else
-// that happens to be called `Google Chrome`.
-//
-// The path is macOS's and therefore this machine's. Box accepts a rule naming a path that is
-// absent, so this loads on Linux and admits nothing there; a Dogwood rule cannot test the OS.
-// That is why the `[mcp.playwright.filesystem]` row beside it carries `when = "macos"` and this
-// comment is the guard instead: on Linux the browser is a different binary in a different place,
-// and whoever runs a browser there should replace this path rather than trust it.
-@id("browser_spawn")
+// Playwright's cache is the operator's to keep current, and these rules follow it. What they do NOT
+// do is admit a program outside that cache: every pattern starts at
+// `~/Library/Caches/ms-playwright/`, so a browser installed anywhere else is still refused.
+
+@id("browser_spawn_chrome")
 permit (principal, action == Box::Action::"shell:spawn", resource)
 when { context.input.program_path == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" };
+
+// `chromium_headless_shell-*` is the DEFAULT for `--headless`, which Playwright's own launch code
+// selects ahead of Chrome: `options.headless ? "chromium-headless-shell" : "chromium"`.
+@id("browser_spawn_chromium_headless_shell")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when {
+  context.input.program_path like
+    "~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+};
+
+// Playwright's full Chromium, for a headed run without `--browser chrome`.
+@id("browser_spawn_chromium")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when {
+  context.input.program_path like
+    "~/Library/Caches/ms-playwright/chromium-*/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+};
+
+// Firefox is Playwright's own Nightly build - there is no system-Firefox channel, and Playwright drives
+// it over Mozilla's Juggler protocol, so `/Applications/Firefox.app` cannot substitute.
+@id("browser_spawn_firefox")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when {
+  context.input.program_path like
+    "~/Library/Caches/ms-playwright/firefox-*/firefox/Nightly.app/Contents/MacOS/firefox"
+};
+
+// Firefox's out-of-process GPU helper. A separate binary, so a separate spawn: without it Firefox
+// starts and then aborts when it forks the helper.
+@id("browser_spawn_firefox_gpu_helper")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when {
+  context.input.program_path like
+    "~/Library/Caches/ms-playwright/firefox-*/firefox/Nightly.app/Contents/MacOS/gpu-helper.app/Contents/MacOS/Nightly GPU Helper"
+};
+
+// WebKit ships a `pw_run.sh` launcher that selects and execs `Playwright.app`. Both are named because
+// either can be the program Box judges: the shell script Box starts, and the binary it execs.
+@id("browser_spawn_webkit_launcher")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when { context.input.program_path like "~/Library/Caches/ms-playwright/webkit-*/pw_run.sh" };
+
+@id("browser_spawn_webkit")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when {
+  context.input.program_path like
+    "~/Library/Caches/ms-playwright/webkit-*/Playwright.app/Contents/MacOS/Playwright"
+};
