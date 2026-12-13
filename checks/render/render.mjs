@@ -25,81 +25,107 @@ import { join } from "node:path";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 
+/**
+ * The body of one `[table]`, from its header to the next one.
+ *
+ * A rendered profile holds several tables with a `TMPDIR`-shaped key - `[tool.git.env]`, each MCP
+ * server's `[env]` - so a bare regex over the whole file finds the first match and reports on the
+ * wrong table. Written after exactly that happened while checking the temp directory by hand.
+ */
+function tableBody(text, name) {
+  const header = new RegExp("^\\[" + name.replace(/\./g, "\\.") + "\\]\\s*$", "m").exec(text);
+  if (header === null) throw new Error("no [" + name + "] table in the rendered profile");
+  const after = text.slice(header.index + header[0].length);
+  const next = /^\[/m.exec(after.slice(1));
+  return next === null ? after : after.slice(0, next.index + 1);
+}
+
 export const checks = [
   {
     id: "render-gives-the-agent-a-temp-directory-it-can-reach",
-    title: "TMPDIR names a path outside the box directory and is granted on the agent's own table",
+    title: "The Shell is told a TMPDIR it is granted, and the agent's own TMPDIR is Box's storage",
     why:
-      "Box's default TMPDIR is ${{ storage.tmp }}, which resolves INSIDE the box directory - and the Shell " +
-      "refuses host filesystem access inside the box directory whatever a permit says (docs/design/shell.md, " +
-      "'the reachable paths check is deny-only and runs after policy'). So the default is a temp directory " +
-      "the agent's own shell cannot write to: measured in a boxed session, TMPDIR read as unset, `mktemp -d` " +
-      "fell back to /tmp, and /tmp is held in the Shell's memory only - the file is gone when the command " +
-      "ends. Naming a path in [agent.env] without granting it on the agent's table has the same effect from " +
-      "the other side, because a path is reachable only where a list names it.",
+      "A temp directory has TWO readers and they are separate sandboxes. pi's own file tools read " +
+      "[agent.filesystem]; pi's Bash tool forwards to Strands Shell in the Box's trusted process, where only " +
+      "an fs:* rule in policy.dw decides, and Box states the rule plainly (editing-box-profile.md): " +
+      "'filesystem grants and shell policy are separate', and 'an fs:* rule decides only the Shell and Monty'. " +
+      "The Shell also inherits no variable from the agent - measured, TMPDIR/TERM/LANG exported in the agent " +
+      "all read as unset through $BOX_SHELL_PATH. So an [agent.env] TMPDIR grant alone leaves every shell " +
+      "redirect, rm and mktemp in $TMPDIR refused while the agent's own tools succeed, which reads as a working " +
+      "temp directory from the one seat that was never broken.",
     kind: "render",
-    run({ home }) {
+    run({ root, home }) {
       const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
-      const tmp = /^TMPDIR\s*=\s*"([^"]+)"/m.exec(text);
-      if (tmp === null) {
+
+      /*
+       * The agent's value must be Box's declared storage, not a path of this repository's choosing. The
+       * declared directory gets generated grants AND generated fs:* permits; a path of our own gets
+       * neither and would need both authored here. ${{ storage.tmp }} is the pack's own default, so the
+       * refusal is aimed at a HAND-PICKED path - the earlier revision of this profile named one.
+       */
+      const agentEnv = tableBody(text, "agent.env");
+      const agentTmp = /^TMPDIR\s*=\s*"(.*)"\s*$/m.exec(agentEnv);
+      if (agentTmp !== null) {
         throw new Error(
-          "[agent.env] sets no TMPDIR, so the agent inherits Box's default, which lies inside the box " +
-            "directory where the Shell refuses access. `mktemp -d` then writes to /tmp's in-memory view and " +
-            "the file disappears.",
+          "[agent.env] sets TMPDIR = " +
+            agentTmp[1] +
+            ". The agent's temp directory must stay ${{ storage.tmp }}, which is what the @box/pi pack " +
+            "already sets: Box generates its filesystem grants and its four fs:* shell permits for declared " +
+            "storage, and for a hand-picked path it generates neither. Remove the override.",
         );
       }
-      const value = tmp[1];
+
       /*
-       * The two properties, stated as the value rather than as a probe: the box directory is not in this
-       * repository's text to compare against, so what is asserted is that TMPDIR is spelled under the
-       * operator's home (a hosted root) and not under ~/.strands (the box directory).
+       * The Shell's copy, restored on every run. `set` and not `keep`: the pack's keep allowlist on
+       * settings.json drops this key, and a keep row only runs at the initial copy.
        */
-      /*
-       * `${{ storage.tmp }}` is the form Box's own default uses, so it must be refused as the box-directory
-       * case rather than as a malformed value - otherwise the message names the wrong defect.
-       */
-      if (/\$\{\{\s*storage\./.test(value) || value.includes("/.strands/")) {
+      const set = /^\[\[storage\.files\.set\]\]\s*$([\s\S]*?)(?=^\[|\Z)/m.exec(text);
+      if (set === null) {
         throw new Error(
-          "TMPDIR is " + value + ", inside ~/.strands - the box directory. The Shell refuses that path " +
-            "whatever a permit says, so the agent gets a temp directory it cannot use.",
+          "no [[storage.files.set]] row, so the Shell is told no TMPDIR at all. Strands Shell starts each " +
+            "command with HOME and the credential placeholders and inherits nothing from the agent, so " +
+            "`mktemp -d` falls to its hardcoded /tmp - which is not a hosted root and is refused.",
         );
       }
-      if (!value.startsWith("${{ home }}/") && !value.startsWith("/")) {
-        throw new Error("TMPDIR is " + value + ", which is neither absolute nor under ${{ home }}");
-      }
-      /*
-       * Scoped to the [agent.filesystem] TABLE. The template also holds a `[tool.git] read` and other
-       * tables' lists, and a bare ^read match finds the first one in the file - so an unscoped check
-       * reported "TMPDIR not granted" on a profile that granted it. Measured by writing it the obvious way.
-       */
-      const table = /^\[agent\.filesystem\]\s*$/m.exec(text);
-      if (table === null) throw new Error("no [agent.filesystem] table, so no temp directory is granted");
-      const after = text.slice(table.index + table[0].length);
-      const next = /^\[/m.exec(after.slice(1));
-      const agentBody = next === null ? after : after.slice(0, next.index + 1);
-      const granted = ["read", "write"].every((list) => {
-        const body = new RegExp("^" + list + "\\s*=\\s*\\[([\\s\\S]*?)\\]", "m").exec(agentBody);
-        return body !== null && body[1].includes("pi-box-profile/tmp");
-      });
-      if (!granted) {
+      const body = set[1];
+      const key = /^key\s*=\s*\[([^\]]*)\]\s*$/m.exec(body);
+      if (key === null || !/["']shellCommandPrefix["']/.test(key[1])) {
         throw new Error(
-          "TMPDIR is set but [agent.filesystem] does not grant it in both `read` and `write`. A path is " +
-            "reachable only where a list names it, so the agent would be told where to write and refused " +
-            "when it tried.",
+          "the [[storage.files.set]] row does not write shellCommandPrefix. That is the only hook pi gives " +
+            "the Bash tool for a value the Shell must start with.",
         );
       }
-      /*
-       * No `exec` on the temp directory. [agent.filesystem] `exec` is what lets the agent run a program it
-       * created during the run, and a temp directory is where it would put one. Data, not code.
-       */
-      const execBody = /^exec\s*=\s*\[([\s\S]*?)\]/m.exec(agentBody);
-      if (execBody !== null && execBody[1].includes("pi-box-profile/tmp")) {
+      const value = /^value\s*=\s*"(.*)"\s*$/m.exec(body);
+      if (value === null || !/\bTMPDIR=/.test(value[1])) {
         throw new Error(
-          "[agent.filesystem] exec names the temp directory. That would let the agent run a program it wrote " +
-            "there, turning a scratch area into an install location.",
+          "the shellCommandPrefix set row does not export TMPDIR. The Shell inherits the agent's environment " +
+            "in no respect, so a prefix that leaves TMPDIR alone changes nothing.",
         );
       }
-      return "TMPDIR under ${{ home }}, granted read and write, not executable";
+      if (!/TMPDIR=\$\{\{\s*storage\.tmp\s*\}\}/.test(value[1])) {
+        throw new Error(
+          "the shellCommandPrefix set row names " +
+            (value[1] || "nothing") +
+            " rather than ${{ storage.tmp }}. The Shell writes only where policy permits, and Box writes " +
+            "those permits for declared storage - so a prefix and the rules must name the same directory, " +
+            "or the Shell is told to write where it will be refused.",
+        );
+      }
+
+      /*
+       * And the other half of the same agreement: the Shell's mktemp cannot produce a distinct name without
+       * /dev/urandom. Box grants that read to the agent and to each tool, never to the Shell, so without
+       * this rule every suffix collapses to `aaaaaa` and the second call fails with "File exists".
+       */
+      const policy = readFileSync(join(root, "profile", "policy.dw"), "utf8");
+      if (!/Box::Action::"fs:read"[^;]*\/dev\/urandom/s.test(policy)) {
+        throw new Error(
+          "policy.dw grants the Shell no read of /dev/urandom. Strands Shell's mktemp takes its suffix from " +
+            "that file; without the permit the read fails, every X maps to index 0, and every `mktemp -d` " +
+            "returns the same .../tmp.aaaaaa - so the second one fails with 'File exists'.",
+        );
+      }
+      return "agent TMPDIR is Box storage; the Shell exports the same directory and may read /dev/urandom";
     },
   },
   {

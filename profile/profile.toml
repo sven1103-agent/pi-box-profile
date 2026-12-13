@@ -273,6 +273,19 @@ keep = [
   ["enabledModels"],
 ]
 
+# pi has the hook for this: `shellCommandPrefix` is prepended to every Bash tool command, and the
+# @box/pi extension honours it. `set` (not `keep`) restores it on EVERY run, because the pack's
+# `keep` allowlist drops this key and a copied file is not revisited.
+#
+# It belongs HERE, immediately under the settings.json row: `[[storage.files.set]]` attaches to the
+# last `[[storage.files]]` row above it. Written after the auth.json row instead, Box read it as a
+# thirteenth row and refused the profile - measured:
+#
+#   `storage.files[12]` needs `kind`, "json" or "toml", for `keep` and `set`
+[[storage.files.set]]
+key = ["shellCommandPrefix"]
+value = "export TMPDIR=${{ storage.tmp }}"
+
 # The provider projection: two files @box/pi does not copy at all. `$VAR` in apiKey is not
 # a literal and not optional - Box puts a PLACEHOLDER in the variable and adds the real
 # credential only to a request carrying it, so a literal key is refused at the gateway with
@@ -320,36 +333,52 @@ target = "pi/auth.json"
 optional = true
 sync = true
 
-# TMPDIR is OUTSIDE the box directory, and that is the whole point. Box sets its own default to
-# ${{ storage.tmp }} - .../.strands/box/storage/<profile>/default/agent/tmp - and the Shell REFUSES
-# that: "the reachable paths check is deny-only and runs after policy. It refuses host filesystem
-# access outside the hosted filesystem roots, inside the box directory ... whatever a `permit` says"
-# (docs/design/shell.md). So the default is a temp directory the agent's own shell cannot write to,
-# and `mktemp -d` falls back to /tmp, which the Shell holds in memory only: the file is gone when the
-# command ends. Measured from a boxed session: TMPDIR unset for the shell, /tmp refused, mktemp
-# resolving to /tmp/tmp.aaaaaa.
+# TMPDIR: BOX'S OWN storage directory, because only Box writes the policy for it.
 #
-# ~/.cache is under the operator's home, so it IS a hosted root and a grant on it works. It is also
-# outside the box directory, so the reachable-paths check does not fire.
+# An earlier revision named ${{ home }}/.cache/pi-box-profile/tmp here, on the theory that Box's
+# default lies where Box's Shell refuses to work. That theory is wrong, and it was measured wrong
+# twice over.
+#
+#   1. The Shell is a SEPARATE sandbox from the agent, and an [agent.filesystem] grant does not
+#      reach it. The grant below let pi's own Read and Write tools use the directory while every
+#      shell redirect, `rm` and `mktemp` there was refused:
+#
+#        strands-shell: .../tmp/d2: policy denied this operation on
+#          '~/.cache/pi-box-profile/tmp/d2' [default-deny]: No permit policy matched this request.
+#
+#      Box states the rule plainly (editing-box-profile.md): "Filesystem grants and shell policy are
+#      separate", and "an `fs:*` rule decides only the Shell and Monty".
+#
+#   2. For ${{ storage.tmp }} Box GENERATES the four fs:* permits, because it is declared storage. A
+#      path of our own gets none, so the alternative was four authored rules in policy.dw - visible
+#      in one place, which is the argument for it - against none from the declared directory. Measured
+#      on box 0.4.1: `echo hi > $TMPDIR/p` through the Shell was written under storage/tmp with no
+#      rule of this repository's, and refused under ~/.cache with all four.
+#
+# So the agent keeps the value the @box/pi pack already sets, and this table no longer overrides it.
+# What the pack cannot do is tell the SHELL, which the settings row above handles.
 [agent.env]
 PI_CODING_AGENT_DIR = "${{ storage.pi }}"
-TMPDIR = "${{ home }}/.cache/pi-box-profile/tmp"
 
-# TMPDIR alone is not enough: a path is reachable only where a list names it. These four lists are
-# the ones an fs:* decision can be raised for - read, write, delete and move - because a temp
-# directory that can be created but not removed is not a temp directory. Box refuses `exec` and
-# `metadata` on a non-agent table, but this IS [agent.filesystem], so the eight lists are legal here.
+# THE SHELL'S COPY OF TMPDIR, WHICH IS A DIFFERENT PROBLEM.
 #
-# No `optional`, and the difference is measured rather than assumed. An OPTIONAL entry whose path is
-# absent is DROPPED silently, leaving the agent with a TMPDIR it cannot use - the shape recorded in
-# docs/TRAPS.md #21. A required one is REFUSED, and the run stops:
+# Strands Shell starts each command with HOME and the credential placeholders and nothing else. It
+# does not inherit the agent's environment - measured, with TMPDIR, TERM and LANG all exported in the
+# agent process and all read as unset by `$BOX_SHELL_PATH -c 'echo $TMPDIR'`.
 #
-#   error[B0102]: `[agent]` filesystem entry ".../tmp" is refused: ... is not there:
-#   No such file or directory (os error 2)
+# So pi's bash tool ran every command with TMPDIR unset, `mktemp -d` fell to its hardcoded /tmp, and
+# /tmp is refused twice over: it is not a hosted root, and the Shell holds it in memory for one
+# command only. The temporary directory an agent shells into therefore did not exist, whatever
+# [agent.filesystem] said.
 #
-# Refusing is the better failure, so the entry is required and `bin/install.sh` creates the
-# directory.
-
+# pi has the hook for this: `shellCommandPrefix` is prepended to every Bash tool command, and the
+# @box/pi extension honours it. See the `set` row beside `pi/settings.json` above, where the prefix
+# lives; the rows below this point are the ones that could not carry it.
+#
+# **A prefix cannot repair a directory the Shell was never granted.** The trap found while fixing
+# this: with `[agent.env] TMPDIR` set to a path of our own and a prefix exporting it, the prefix
+# worked, the Shell still refused every write for want of an fs:* rule, and the miscorrection was
+# invisible from inside the box because the agent's own tools wrote there perfectly well.
 # --- NODE'S OPENSSL CONFIGURATION FILE ------------------------------------------------
 #
 # A Homebrew node at 26.14 opens /opt/homebrew/etc/openssl@4/openssl.cnf when OpenSSL initialises,
@@ -376,17 +405,17 @@ read_file = [
   { path = "/opt/homebrew/etc/openssl@4/openssl.cnf", optional = true, when = "macos" },
   { path = "/opt/homebrew/etc/openssl@3/openssl.cnf", optional = true, when = "macos" },
 ]
-# The directory [agent.env] names as TMPDIR, granted on the same table. A path is reachable only
-# where a list names it, so naming it in `env` without naming it here leaves the agent with a temp
-# directory its own tools cannot open.
+# NO `read` OR `write` ENTRY FOR THE TEMP DIRECTORY, and its absence is the point rather than an
+# omission.
 #
-# `read` and `write` only. DELIBERATELY NO `exec`: [agent.filesystem] `exec` is what lets the agent
-# run a program it created during the run, and a temp directory is exactly where an agent would put
-# one. Temp files are data; granting execution there would turn "somewhere to write scratch output"
-# into "somewhere to install a binary", which is a different permission and not one this profile's
-# other rules anticipate.
-read  = ["${{ home }}/.cache/pi-box-profile/tmp"]
-write = ["${{ home }}/.cache/pi-box-profile/tmp"]
+# The agent's temp directory is ${{ storage.tmp }}, and Box supplies the agent's grants and the
+# Shell's permits for declared storage itself. Adding the path here would be a second grant for a
+# directory Box already granted - and one that a reader would then believe was what made the
+# directory work, which is the misreading this whole section exists to prevent.
+#
+# The rule that does NOT follow from that: [agent.filesystem] `exec` stays absent on the temp
+# directory. It is storage, Box never grants execution on it, and a temp directory that can be run
+# from is an install location.
 
 # --- THE BROWSER AN MCP SERVER STARTS ---------------------------------------------------
 #

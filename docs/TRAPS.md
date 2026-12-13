@@ -1173,34 +1173,71 @@ template, `mktemp -d ./.pi-box-signing.XXXXXX`, and removed again.
 
 Two denials, one mistake: choosing a path for the Shell instead of asking what the Shell may write.
 
-**Why `$TMPDIR` is `/tmp` here, and why that is Box's own fault.** Box sets `TMPDIR` to
-`${{ storage.tmp }}`, which resolves to `~/.strands/box/storage/<profile>/default/agent/tmp` —
-**inside the box directory**. From Box's `docs/design/shell.md`:
+**Why `$TMPDIR` is `/tmp` here: the Shell is a second sandbox, and it inherits nothing.** The first
+explanation written down blamed Box's default. It was wrong, and it sent the next two attempts at a
+fix in the wrong direction, so it is replaced rather than extended. Three measured facts:
 
-> The reachable paths check is deny-only and runs after policy. It refuses host filesystem access
-> outside the hosted filesystem roots, inside the box directory, and to the `box.toml` and policy
-> this run loaded, **whatever a `permit` says**.
+- **A grant does not reach the Shell.** `[agent.filesystem]` is consulted for the agent's own file
+  tools. Strands Shell runs in the box's *trusted* process and asks policy for each file operation
+  instead. Box says so plainly (`editing-box-profile.md`): *"Filesystem grants and shell policy are
+  separate"*, and *"an `fs:*` rule decides only the Shell and Monty"*. Granting a directory and
+  then writing to it from the Shell gives:
 
-So the temp directory the box hands the agent is one its own shell cannot write to, and `mktemp`
-falls through to `/tmp` — which the Shell holds in memory only, for one command, so a file written
-there is gone when the command ends. "Grant `/tmp`" cannot fix it: the refusal happens after policy
-and ignores permits.
+  ```
+  strands-shell: .../tmp/d2: policy denied this operation on
+    '~/.cache/pi-box-profile/tmp/d2' [default-deny]: No permit policy matched this request.
+  ```
 
-Two further facts decide the shape of any fix:
+  while the agent's own node wrote and `mkdtemp`'d in the same directory in the same run.
+
+- **The Shell inherits no variable from the agent.** Measured, with `TMPDIR`, `TERM` and `LANG`
+  all exported in the agent process: `$BOX_SHELL_PATH -c 'echo "x${TMPDIR-<unset>}"'` printed
+  `<unset>` for each. So the Shell starts every command with no `TMPDIR` and `mktemp` falls to its
+  hardcoded `/tmp` — not a hosted root, and held in memory for one command only.
+
+- **A hand-picked temp directory gets no policy; declared storage does.** For `${{ storage.tmp }}`
+  Box generates the four `fs:*` permits along with the agent's grants. For a path of this
+  repository's choosing it generates none, so that route needs four authored rules.
+
+`TMPDIR` does not have to be under the operator's home, and a path under `~/.strands` is not refused
+for being there — it is the Shell's *lack of a permit* that refuses it, which is why the same
+directory works once a rule names it.
+
+**Two more facts decide the shape of any fix:**
 
 - **Interpreter state does not persist between requests.** Each `sh`/`bash`/`zsh` command is a fresh
-  brokered request, so a variable exported in one is unset in the next. Exporting `TMPDIR` from a
-  command prefix does not carry.
-- **`TMPDIR` must name a hosted root.** The operator home, the agent home and the workspace are the
-  hosted roots, so a path under `$HOME` works and a path under `~/.strands` cannot.
+  brokered request, so a variable exported in one is unset in the next.
+- **`mktemp` cannot generate a distinct name without `/dev/urandom`.** Strands Shell's vendored
+  `mktemp` reads its suffix from that file (`strands-agents/shell`, `src/commands/mktemp.rs`). Box
+  grants that read to the agent and to each tool, never to the Shell. Without a permit the read
+  fails, the buffer stays zeroed, every `X` maps to character index 0 — `a` — and *every* invocation
+  produces the same name. The first measurement of this looks like a working `mktemp`:
 
-**What this repository does.** `[agent.env] TMPDIR` names `${{ home }}/.cache/pi-box-profile/tmp`,
-under the operator's home and outside the box directory; `[agent.filesystem]` grants it `read` and
-`write`; `bin/install.sh` creates it, because Box drops a grant whose path is absent. No `exec` — a
-temp directory that can be run from is an install location, not scratch space.
+  ```
+  mktemp -d   ->  .../agent/tmp/tmp.aaaaaa
+  mktemp -d   ->  strands-shell: mktemp: File exists (os error 17)
+  ```
 
-`render-gives-the-agent-a-temp-directory-it-can-reach` refuses a `TMPDIR` under `~/.strands`, or one
-named in `env` without a grant on the agent's own table.
+  With one `fs:read` permit for `/dev/urandom`, the same two calls returned `tmp.iL31rh` and
+  `tmp.0ic9MI`.
+
+**What this repository does.** The agent keeps the `TMPDIR` the `@box/pi` pack already sets,
+`${{ storage.tmp }}` — no `[agent.env]` override, so Box generates the grants *and* the permits, and
+both name the same directory by construction. The Shell's copy is written by `shellCommandPrefix`,
+restored on every run by a `[[storage.files.set]]` row under the `settings.json` copy:
+
+```toml
+[[storage.files.set]]
+key = ["shellCommandPrefix"]
+value = "export TMPDIR=${{ storage.tmp }}"
+```
+
+`profile/policy.dw` adds `urandom_read` for `/dev/urandom`, read-only and one file. No `exec` on the
+temp directory anywhere: a temp directory that can be run from is an install location.
+
+`render-gives-the-agent-a-temp-directory-it-can-reach` refuses a hand-picked `[agent.env] TMPDIR`, a
+missing or non-`TMPDIR` `shellCommandPrefix` row, a prefix naming a different directory than the one
+the rules cover, and a missing `/dev/urandom` permit. Each clause was reverted and watched to fail.
 
 ---
 

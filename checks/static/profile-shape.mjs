@@ -212,10 +212,14 @@ export const checks = [
         if (/\bforbid\b/.test(line)) {
           offenders.push("line " + lineNumber + " is a forbid: " + raw.trim());
         }
-        // A path-shaped condition is the tell. fs:read / fs:write permits are legitimate for
-        // /dev/null only, and that one names the path in context.input.path.
+        // A path-shaped condition is the tell. The exceptions are the two device files a shell needs
+        // in order to function at all, and each is one absolute path with no wildcard:
+        //   /dev/null   - every program that redirects to it
+        //   /dev/urandom - mktemp's suffix, without which every name it generates is the same
+        // Anything else here is a path rule in the wrong file, and it confines a shell nobody uses.
+        const allowed = ["/dev/null", "/dev/urandom"];
         const path = /context\.input\.path\s*==\s*"([^"]+)"/.exec(line);
-        if (path !== null && path[1] !== "/dev/null") {
+        if (path !== null && !allowed.includes(path[1])) {
           offenders.push("line " + lineNumber + " conditions on the path " + path[1]);
         }
       }
@@ -226,7 +230,7 @@ export const checks = [
             "and therefore binds the agent's own file tools.",
         );
       }
-      return "policy.dw carries permits for the shell and /dev/null only";
+      return "policy.dw carries permits for the shell, /dev/null and /dev/urandom only";
     },
   },
   {

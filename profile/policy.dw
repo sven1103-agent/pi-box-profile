@@ -17,11 +17,33 @@
 @id("shell_commands")
 permit (principal, action == Box::Action::"shell:exec", resource);
 
-// Programs redirect to /dev/null constantly. Without this a shell command that does so fails
+// Programms redirect to /dev/null constantly. Without this a shell command that does so fails
 // on the redirect rather than on its own work.
 @id("dev_null")
 permit (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write"], resource)
 when { context.input.path == "/dev/null" };
+
+// --- THE SHELL'S OWN SOURCE OF RANDOMNESS ---------------------------------------------
+//
+// `mktemp` is a command Strands Shell implements, and its suffix comes from /dev/urandom
+// (strands-agents/shell, src/commands/mktemp.rs: `"/dev/urandom"` ... `else { vec![0u8; len] }`).
+// Box adds a /dev/urandom read to the AGENT and to each tool, but not to the Shell, and the Shell
+// runs in the box's trusted process under this file's rules.
+//
+// So without this rule the read fails, the buffer stays zeroed, every `X` in the template maps to
+// character index 0 - `a` - and every invocation produces the SAME name. Measured on box 0.4.1:
+//
+//   mktemp -d   ->  .../tmp/tmp.aaaaaa
+//   mktemp -d   ->  strands-shell: mktemp: File exists (os error 17)
+//
+// The second call is the one an agent meets, because the first directory it made is still there.
+// With this rule the same two calls returned `tmp.iL31rh` and `tmp.0ic9MI`.
+//
+// Read only, and one file. A temp directory that cannot generate a distinct name is the failure,
+// and nothing here needs to write entropy back.
+@id("urandom_read")
+permit (principal, action == Box::Action::"fs:read", resource)
+when { context.input.path == "/dev/urandom" };
 
 // No network rule. A route in profile.toml is what lets the agent reach a host, and Box
 // generates the connect and request permits for each route itself. A hand-written
