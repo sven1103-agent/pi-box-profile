@@ -38,7 +38,8 @@ PLUGIN_DIR="$HOME/.strands/box/plugins/keychain"
 BIN_DIR="$HOME/.local/bin"
 PROJECTION_DIR="$HOME/.config/pi-box-profile/projection"
 # The agent's TMPDIR. [agent.env] names it and [agent.filesystem] grants it, so it must exist: Box
-# DROPS a grant whose path is absent, and the agent would then have a TMPDIR it cannot use.
+# REFUSES a required grant whose path is absent and stops the run with B0102. That is the failure this
+# line prevents.
 SCRATCH_DIR="$HOME/.cache/pi-box-profile/tmp"
 MODE=install
 
