@@ -37,6 +37,9 @@ PROFILE_DIR="$HOME/.strands/box/profiles/$NAME"
 PLUGIN_DIR="$HOME/.strands/box/plugins/keychain"
 BIN_DIR="$HOME/.local/bin"
 PROJECTION_DIR="$HOME/.config/pi-box-profile/projection"
+# The agent's TMPDIR. [agent.env] names it and [agent.filesystem] grants it, so it must exist: Box
+# DROPS a grant whose path is absent, and the agent would then have a TMPDIR it cannot use.
+SCRATCH_DIR="$HOME/.cache/pi-box-profile/tmp"
 MODE=install
 
 while [ "$#" -gt 0 ]; do
@@ -101,10 +104,11 @@ if [ "$MODE" = print ]; then
     say ""
     say "--- would copy $BIN_DIR/keychain-secret ---"
     say "--- would copy $PROJECTION_DIR/models.json and auth.json ---"
+    say "--- would create $SCRATCH_DIR ---"
     exit 0
 fi
 
-mkdir -p "$PROFILE_DIR" "$PLUGIN_DIR" "$BIN_DIR" "$PROJECTION_DIR"
+mkdir -p "$PROFILE_DIR" "$PLUGIN_DIR" "$BIN_DIR" "$PROJECTION_DIR" "$SCRATCH_DIR"
 
 # The reader goes to ~/.local/bin as well as the plugin folder, because the plugin's `search`
 # entry names it there and because Box refuses a host program inside its own home or the
@@ -128,6 +132,7 @@ say "profile     $PROFILE_DIR/profile.toml"
 say "plugin      $PLUGIN_DIR"
 say "reader      $BIN_DIR/keychain-secret"
 say "projection  $PROJECTION_DIR"
+say "scratch     $SCRATCH_DIR"
 
 case ":$PATH:" in
     *":$BIN_DIR:"*) : ;;

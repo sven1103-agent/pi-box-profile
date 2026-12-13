@@ -27,6 +27,82 @@ import * as os from "node:os";
 
 export const checks = [
   {
+    id: "render-gives-the-agent-a-temp-directory-it-can-reach",
+    title: "TMPDIR names a path outside the box directory and is granted on the agent's own table",
+    why:
+      "Box's default TMPDIR is ${{ storage.tmp }}, which resolves INSIDE the box directory - and the Shell " +
+      "refuses host filesystem access inside the box directory whatever a permit says (docs/design/shell.md, " +
+      "'the reachable paths check is deny-only and runs after policy'). So the default is a temp directory " +
+      "the agent's own shell cannot write to: measured in a boxed session, TMPDIR read as unset, `mktemp -d` " +
+      "fell back to /tmp, and /tmp is held in the Shell's memory only - the file is gone when the command " +
+      "ends. Naming a path in [agent.env] without granting it on the agent's table has the same effect from " +
+      "the other side, because a path is reachable only where a list names it.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
+      const tmp = /^TMPDIR\s*=\s*"([^"]+)"/m.exec(text);
+      if (tmp === null) {
+        throw new Error(
+          "[agent.env] sets no TMPDIR, so the agent inherits Box's default, which lies inside the box " +
+            "directory where the Shell refuses access. `mktemp -d` then writes to /tmp's in-memory view and " +
+            "the file disappears.",
+        );
+      }
+      const value = tmp[1];
+      /*
+       * The two properties, stated as the value rather than as a probe: the box directory is not in this
+       * repository's text to compare against, so what is asserted is that TMPDIR is spelled under the
+       * operator's home (a hosted root) and not under ~/.strands (the box directory).
+       */
+      /*
+       * `${{ storage.tmp }}` is the form Box's own default uses, so it must be refused as the box-directory
+       * case rather than as a malformed value - otherwise the message names the wrong defect.
+       */
+      if (/\$\{\{\s*storage\./.test(value) || value.includes("/.strands/")) {
+        throw new Error(
+          "TMPDIR is " + value + ", inside ~/.strands - the box directory. The Shell refuses that path " +
+            "whatever a permit says, so the agent gets a temp directory it cannot use.",
+        );
+      }
+      if (!value.startsWith("${{ home }}/") && !value.startsWith("/")) {
+        throw new Error("TMPDIR is " + value + ", which is neither absolute nor under ${{ home }}");
+      }
+      /*
+       * Scoped to the [agent.filesystem] TABLE. The template also holds a `[tool.git] read` and other
+       * tables' lists, and a bare ^read match finds the first one in the file - so an unscoped check
+       * reported "TMPDIR not granted" on a profile that granted it. Measured by writing it the obvious way.
+       */
+      const table = /^\[agent\.filesystem\]\s*$/m.exec(text);
+      if (table === null) throw new Error("no [agent.filesystem] table, so no temp directory is granted");
+      const after = text.slice(table.index + table[0].length);
+      const next = /^\[/m.exec(after.slice(1));
+      const agentBody = next === null ? after : after.slice(0, next.index + 1);
+      const granted = ["read", "write"].every((list) => {
+        const body = new RegExp("^" + list + "\\s*=\\s*\\[([\\s\\S]*?)\\]", "m").exec(agentBody);
+        return body !== null && body[1].includes("pi-box-profile/tmp");
+      });
+      if (!granted) {
+        throw new Error(
+          "TMPDIR is set but [agent.filesystem] does not grant it in both `read` and `write`. A path is " +
+            "reachable only where a list names it, so the agent would be told where to write and refused " +
+            "when it tried.",
+        );
+      }
+      /*
+       * No `exec` on the temp directory. [agent.filesystem] `exec` is what lets the agent run a program it
+       * created during the run, and a temp directory is where it would put one. Data, not code.
+       */
+      const execBody = /^exec\s*=\s*\[([\s\S]*?)\]/m.exec(agentBody);
+      if (execBody !== null && execBody[1].includes("pi-box-profile/tmp")) {
+        throw new Error(
+          "[agent.filesystem] exec names the temp directory. That would let the agent run a program it wrote " +
+            "there, turning a scratch area into an install location.",
+        );
+      }
+      return "TMPDIR under ${{ home }}, granted read and write, not executable";
+    },
+  },
+  {
     id: "render-still-refuses-a-real-render-with-no-agent-tree",
     title: "A render that would be installed refuses to run when no agent tree holds the operator's identity",
     why:
