@@ -340,9 +340,15 @@ TMPDIR = "${{ home }}/.cache/pi-box-profile/tmp"
 # directory that can be created but not removed is not a temp directory. Box refuses `exec` and
 # `metadata` on a non-agent table, but this IS [agent.filesystem], so the eight lists are legal here.
 #
-# No `optional`: Box DROPS an optional entry whose path is absent, which would silently leave the
-# agent with a TMPDIR it cannot use - the same shape as the absent Chrome grant recorded in
-# docs/TRAPS.md. The directory is created by the installer instead.
+# No `optional`, and the difference is measured rather than assumed. An OPTIONAL entry whose path is
+# absent is DROPPED silently, leaving the agent with a TMPDIR it cannot use - the shape recorded in
+# docs/TRAPS.md #21. A required one is REFUSED, and the run stops:
+#
+#   error[B0102]: `[agent]` filesystem entry ".../tmp" is refused: ... is not there:
+#   No such file or directory (os error 2)
+#
+# Refusing is the better failure, so the entry is required and `bin/install.sh` creates the
+# directory.
 
 # --- NODE'S OPENSSL CONFIGURATION FILE ------------------------------------------------
 #
