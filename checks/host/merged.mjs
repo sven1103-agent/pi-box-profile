@@ -807,17 +807,21 @@ export const checks = [
     },
   },
   {
-    id: "merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained",
-    title: "Box keeps the browser grants and every engine's Mach services on the MCP server's own table, and leaves contain_egress on",
+    id: "merged-mcp-server-holds-the-browser-grant-and-carries-its-egress-trade",
+    title: "Box keeps the browser grants and every engine's Mach services on the MCP server's own table, and carries the native-egress trade",
     why:
       "The render check reads this repository's text; only Box knows what the merge produces. Three properties " +
       "have to survive it. The filesystem grant must land in the server's own table, because a stdio server's " +
       "sandbox does not inherit the agent's grants - measured, an agent-side grant leaves Chrome blocked and " +
       "the startup report does not list a server's grants at all. The Mach grants must land there too, and on " +
       "the resolved table rather than in the template: a `mach` table Box dropped for a reason it reports " +
-      "elsewhere would read as fixed in a diff and abort the browser at runtime. And the server must stay " +
-      "gateway-contained: `contain_egress` defaults to true and sets HTTPS_PROXY, so a table that turns it off " +
-      "would give the browser direct network access with no gateway decision and no record.",
+      "elsewhere would read as fixed in a diff and abort the browser at runtime. The third property is a " +
+      "TRADE this profile makes deliberately, and it is asserted in the direction the profile now takes: " +
+      "`contain_egress = false` must reach the server's own resolved table. A contained leaf has outbound " +
+      "reach to the gateway's port and no resolver, and Chrome ignores HTTPS_PROXY, so a contained browser " +
+      "loads nothing - measured, `ERR_NAME_NOT_RESOLVED` for a host and `ERR_ACCESS_DENIED` for loopback, " +
+      "with no net:connect in the run's records because the traffic never arrived. The cost is real: no " +
+      "gateway decision, no credential injection and no per-request record for the browser.",
     kind: "host",
     skip: skipUnlessStaged,
     run(context) {
@@ -992,15 +996,24 @@ export const checks = [
         );
       }
 
+      /*
+       * The egress trade, asked of the RESOLVED table. A `[mcp.playwright.network]` written on some other
+       * table, or dropped in resolution, leaves the browser contained - and a contained browser loads
+       * nothing, while the profile still resolves and every other check still passes. That silence is why
+       * this is asserted here rather than trusted from the template.
+       */
       const contain = table?.network?.contain_egress;
-      if (contain === false) {
+      if (contain !== false) {
         throw new Error(
-          "[mcp.playwright.network] contain_egress is false, so the browser reaches the network directly with no " +
-            "gateway decision, no credential injection and no record. The profile asserts the default instead.",
+          "[mcp.playwright.network] contain_egress resolved to " +
+            (contain === undefined ? "no value (the default, true)" : String(contain)) +
+            ", so the browser is contained. A contained leaf reaches only the gateway's port and has no " +
+            "resolver, and Chrome ignores HTTPS_PROXY - so every navigation fails with ERR_NAME_NOT_RESOLVED " +
+            "or ERR_ACCESS_DENIED, and no gateway record explains why.",
         );
       }
-      return "playwright holds the browser grants (" + (chromeGranted ? "Chrome bundle and " : "Chrome absent from this host, ") + "Playwright cache), the engines' Mach grants, and stays gateway-contained " +
-        "(contain_egress " + (contain === undefined ? "defaults to true" : String(contain)) + ")";
+      return "playwright holds the browser grants (" + (chromeGranted ? "Chrome bundle and " : "Chrome absent from this host, ") + "Playwright cache), the engines' Mach grants, and native egress " +
+        "(contain_egress false: no gateway decision, injection or record for the browser)";
     },
   },
 ];

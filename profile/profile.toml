@@ -466,11 +466,46 @@ read_file = [
 # rendezvous name is the only one Playwright's browser needs; adding `org.chromium.*` would let the box
 # shadow names a Chrome outside it uses.
 #
-# NO network table here, and that is not an omission. A stdio server is contained by default:
-# `network.contain_egress = true` sets HTTPS_PROXY and SSL_CERT_FILE for it, so its connections are
-# gateway decisions. Chrome is NOT configured from that variable - it reads a proxy from macOS
-# network settings, not from HTTPS_PROXY - so what this profile can honestly claim is the filesystem
-# grant, the Mach grant, and the default containment. `checks/host/merged.mjs` asserts all three.
+# THE BROWSER NEEDS `contain_egress = false`, AND THIS IS THE ONE PLACE THIS PROFILE TRADES
+# CONTAINMENT FOR A WORKING FEATURE. Delete the `[mcp.playwright.network]` table below - the one just
+# before the routes - to get the strict behaviour back, and accept that the browser then loads nothing.
+#
+# The mechanism, measured on box 0.4.1 rather than argued. A contained leaf is rendered with
+# `(allow network-outbound (remote tcp "localhost:<proxy>"))` and NOTHING else - no resolver, no
+# direct IP (`crates/containment/src/backend/macos/seatbelt.rs`, `Network::Localhost`). The proxy is
+# offered to the server through HTTPS_PROXY, and **Chrome does not read that variable**: it takes a
+# proxy from macOS network settings or `--proxy-server`, and Playwright MCP exposes no flag for the
+# latter. So a contained browser cannot resolve a name and cannot open a socket:
+#
+#   https://github.com   ->  net::ERR_NAME_NOT_RESOLVED
+#   https://example.com  ->  net::ERR_NAME_NOT_RESOLVED
+#   http://127.0.0.1     ->  net::ERR_ACCESS_DENIED
+#
+# and the run's `records.jsonl` held NO `net:connect` and no mention of either host, which is the
+# proof that the traffic never reached the gateway: this is not a policy decision that refused it,
+# it is a browser with no network stack to reach. `contain_egress = false` renders
+# `Network::AllowAll` - outbound to any IP host plus the system resolver - and the same three
+# navigations became `LOADED: <title>`, `LOADED: <title>` and `LOADED: loopback-probe`.
+#
+# What that costs, stated plainly: the browser's traffic bypasses the egress gateway, so it gets no
+# `net:connect` or `http:request` decision, no credential injection, and no per-request record. A
+# page the agent opens can also reach hosts no route in this profile names. Box records one
+# `egress:native` line when the server starts, which is the whole of its visibility. The browser's
+# filesystem reach is unchanged, so the deny list above still holds.
+#
+# `--allow-unrestricted-file-access` IS NOT ENOUGH FOR `file://`, and the difference cost a session.
+# Navigation to a `file:` URL is blocked by the server by default, and the flag above unblocks the
+# SCHEME. The file then still has to be readable by the browser process, which is judged against THIS
+# table, not against `[agent.filesystem]`. Measured, with the flag set:
+#
+#   file://<project>/page.html      ->  loaded, `document.body.innerText` read back
+#   file:///private/tmp/page.html   ->  net::ERR_ACCESS_DENIED
+#
+# so the rule is: a `file:` page must sit under a path THIS table grants, and the project is granted
+# because Box adds it to every declared server. Nothing wider is added here, on purpose - granting
+# `$TMPDIR` or the operator's home to the browser would hand a remote page a way to read what the deny
+# list above keeps out. A `file:` page written outside the project is refused, measured, and that is
+# the intended answer rather than a gap: write the page into the project.
 #
 # `when` and `optional` on the path are both inert rather than tidy: the path is checked on Linux,
 # where it is absent, and Box accepts an absent path anyway. Say so rather than imply the guard does
@@ -508,6 +543,19 @@ lookup = [
   "org.mozilla.machname.*",
   "org.mozilla.plugincontainer",
 ]
+
+# --- THE BROWSER'S EGRESS, DELIBERATELY NOT CONTAINED -----------------------------------
+#
+# The long comment above `[mcp.playwright.filesystem]` carries the measurement. In one line: a
+# contained leaf has outbound reach to the gateway's own port and no resolver, Chrome ignores the
+# HTTPS_PROXY that would route it there, and the browser therefore loads nothing - `ERR_NAME_NOT_RESOLVED`
+# for a host, `ERR_ACCESS_DENIED` for loopback - with no gateway record to say so.
+#
+# Before the routes, and that placement is load-bearing: `bin/render.mjs` appends
+# projection/routes.toml to the end of this file, so a table written after the marker would sit under
+# an `[egress.*]` header and be parsed as a route key.
+[mcp.playwright.network]
+contain_egress = false
 
 # --- ROUTES ---------------------------------------------------------------------------
 #

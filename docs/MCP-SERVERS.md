@@ -130,96 +130,62 @@ Measured points:
 
 To change the band, edit the two rules in [`policy.dw`](../profile/policy.dw) and re-run `bin/install.sh`.
 
-## Grant a browser the server launches
+## The browser needs native egress, and `file://` needs a grant
 
-An MCP server runs in **its own** sandbox. `[agent.filesystem]` grants do not reach it, and `box profile show`
-does not list a server's grants. Without a grant on the server's own table the server starts and answers, and
-then Chrome aborts before a page opens:
+Two gates decide whether the browser can open a page at all. Both were measured on box 0.4.1, and both
+fail silently — the profile resolves, the server starts, and the page does not load.
 
-```
-Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/
-  Versions/<v>/Libraries/libaperitif.dylib
-Reason: tried: '.../libaperitif.dylib' (blocked by sandbox)
-```
+### Gate 1: a contained browser has no network
 
-Every `browser_*` tool then fails with `Target page, context or browser has been closed`, because they share
-one launch. The profile carries the grant:
+A contained leaf is rendered with outbound reach to the gateway's own port **and no resolver**
+(`crates/containment/src/backend/macos/seatbelt.rs`, `Network::Localhost`). The proxy is offered through
+`HTTPS_PROXY`, and **Chrome does not read that variable** — it takes a proxy from macOS network settings,
+and Playwright MCP has no flag for `--proxy-server`. So:
 
-```toml
-[mcp.playwright.filesystem]
-read = [
-  { path = "/Applications/Google Chrome.app", optional = true, when = "macos" },
-]
-```
+| Navigation | Contained | With `contain_egress = false` |
+| --- | --- | --- |
+| `https://github.com` | `net::ERR_NAME_NOT_RESOLVED` | `LOADED: GitHub` |
+| `https://example.com` | `net::ERR_NAME_NOT_RESOLVED` | loaded |
+| `http://127.0.0.1:<port>` | `net::ERR_ACCESS_DENIED` | `LOADED: loopback-probe` |
 
-**That grant alone is not enough on macOS.** A sandboxed process may register and look up no Mach service
-that Box does not add itself, and Chromium hands its own ports between processes through
-`org.chromium.Chromium.MachPortRendezvousServer`. So the profile also carries the table Box's own reference
-gives for it:
+The proof that this is not a policy refusal: the run's `records.jsonl` held **no** `net:connect` and no
+mention of either host. The traffic never reached the gateway, because there was no network stack to
+reach it. That is why no egress destination or loopback permit helps, and why the profile sets:
 
 ```toml
-[mcp.playwright.mach]
-register = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
-lookup = ["org.chromium.Chromium.MachPortRendezvousServer.*"]
+[mcp.playwright.network]
+contain_egress = false
 ```
 
-Six measured points:
+**What that costs, plainly.** The browser's traffic bypasses the gateway: no `net:connect` or
+`http:request` decision, no credential injection, no per-request record. Box emits one `egress:native`
+line when the server starts, and that is the whole of its visibility. Filesystem reach is unchanged, so
+the deny list still holds. If that trade is not acceptable for your threat model, delete the table and
+accept that the browser loads nothing.
 
-- **`register` and `lookup` are different grants, and Chromium needs both.** One lets it own the rendezvous
-  name, the other lets its own processes resolve it. A table with one of the two reads as a fix and leaves
-  half the handoff refused.
-- **Keep each prefix narrow.** `register` is the sharper end: a process holding a prefix grant can take any
-  name under it before a host program does, and launchd then refuses that program. `org.chromium.*` would let
-  the box shadow names a Chrome outside it uses, so each entry names its engine's service and stops.
-- **Firefox's services are not Chromium's.** Firefox Nightly is not a Chromium build and does not use
-  `org.chromium.*`. Read out of the shipped binary, the names it uses are `org.mozilla.machname.<pid>` for its
-  content processes and `org.mozilla.plugincontainer`, which it also lists in its own
-  `allow-shared-list`. Both are named, because `--browser firefox` selects that engine at run time.
-- **A `com.apple.` entry is refused outright**, in any letter case, because Apple's services reach the
-  clipboard, the keychain, and app launch. Measured on box 0.4.1: `Mach service "com.apple.windowserver.*" is
-  refused: Apple's com.apple. services can reach the clipboard or the keychain, or open apps outside the box`.
-  The profile would not load at all.
-- **Every engine needs its own `shell:spawn` permit, and no table can grant it.** Box generates a
-  `shell:spawn` permit for each server's *own* program and for each `[tool]`, and nothing for a program those
-  then start. Measured on box 0.4.1 from a Pi Central session: the server started, answered, and the browser
-  was refused as `shell:spawn <binary> <default-deny>`. `filesystem` bounds the server's own file operations
-  and a spawn is not one, so it belongs in `policy.dw` — and there is one per engine, because `--browser`
-  chooses among five binaries at run time:
+### Gate 2: `file://` needs the flag *and* a grant
 
-  | Selection | Binary under `~/Library/Caches/ms-playwright` |
-  | --- | --- |
-  | `--browser chrome` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` (not in the cache) |
-  | `--headless` (default) | `chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell` |
-  | `--browser chromium`, headed | `chromium-*/chrome-mac-arm64/Google Chrome for Testing.app/...` |
-  | `--browser firefox` | `firefox-*/firefox/Nightly.app/Contents/MacOS/firefox`, plus its `Nightly GPU Helper` |
-  | `--browser webkit` | `webkit-*/pw_run.sh`, which execs `webkit-*/Playwright.app/...` |
+`--allow-unrestricted-file-access` unblocks the **scheme**; the file then still has to be readable by
+the browser, judged against the server's own `[mcp.playwright.filesystem]` table. With the flag set:
 
-  **The default is the trap.** Playwright's own launch code reads
-  `options.headless ? "chromium-headless-shell" : "chromium"`, so `--headless` alone runs the headless shell
-  and *not* Chrome. A profile that permits only Chrome — the first thing anyone writes — admits nothing in the
-  configuration a reader is most likely to have.
+| Target | Result |
+| --- | --- |
+| `file://<project>/page.html` | loaded; `document.body.innerText` read back |
+| `file:///private/tmp/page.html` | `net::ERR_ACCESS_DENIED` |
 
-  Match on the directory **prefix**, not one build. Playwright pins the revision in `browsers.json` and
-  downloads a new one on upgrade; a rule naming `chromium_headless_shell-1255` stops admitting anything the day
-  1259 arrives, and the failure is `Executable doesn't exist` — a message about the browser, which sends a
-  reader away from the policy. Every pattern therefore begins at `~/Library/Caches/ms-playwright/`, so a
-  browser installed anywhere else is still refused.
-- **`read` is the FILESYSTEM half of the grant.**- **`read` is the FILESYSTEM half of the grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
-  server runs its whole toolchain through broad exec on macOS, so it states no `exec` list"*. Writing one is a
-  profile Box will not load, and `render-grants-the-browser-to-the-mcp-server-that-starts-it` refuses it first.
-- **Putting it in `[agent.filesystem]` changes nothing.** A grant there looks right, resolves, and leaves the
-  browser exactly as blocked.
-- **A bare path grants nothing on a machine without Chrome, and Box says nothing.** An absent path in a
-  server's `read` list resolves without a word; `optional = true` is what keeps the entry honest, and
-  `when = "macos"` keeps a Linux run from carrying a macOS path.
-- **The network side needs no table.** A stdio server is gateway-contained by default, so Box sets
-  `HTTPS_PROXY` for it. Chrome does not read that variable — it reads a proxy from macOS network settings — so
-  the profile asserts the default containment and does not claim more.
-  `merged-mcp-server-holds-the-browser-grant-and-keeps-its-egress-contained` fails if a table turns
-  `contain_egress` off.
+Box adds the project to every declared server, so a page written into the project opens and a page
+outside it does not. Granting `$TMPDIR` or your home to the browser to widen that would hand a remote
+page a way to read what the deny list keeps out — write the page into the project instead.
 
-A different browser needs a different path in that list. Playwright's own `--browser` and `--executable-path`
-flags are MCP *launch* options, so they belong in your `~/.pi/agent/mcp.json`, not here.
+### What is *not* a cause, despite appearances
+
+- **`setsid` does not exist on macOS at all**, so "the shell routes the spawn through setssid" is not a
+  finding. `nohup` is refused for its own reason: `policy denied this operation on '/usr/bin/nohup'`.
+- **`/tmp` is refused** for both read and write, the same way the Shell refuses it everywhere. A log file
+  belongs in the project directory.
+- **`curl` cannot reach loopback** even with both loopback permits, because Strands Shell's built-in
+  `curl` has a deny-only floor on `localhost` (`crates/shell/src/floor.rs`). That is not the browser, and
+  not an egress decision.
 
 ## What this does not cover
 
@@ -227,4 +193,7 @@ flags are MCP *launch* options, so they belong in your `~/.pi/agent/mcp.json`, n
   environment key kept in that copy. Box's own pack warns about this; it applies to servers you add later
   without touching this repository.
 - `--isolated` is the flag shape the checks were measured against. Other flags are your call, and nothing
-  here verifies them — but `--port` is measured **not** to work, for the reason in the section above.
+  here verifies them — but `--port` is measured **not** to work, for the reason in the section above, and
+  `--allow-unrestricted-file-access` is required for any `file:` page.
+- The browser's own traffic is not gateway-checked once `contain_egress = false` is set. Nothing here
+  constrains which hosts a page you open may reach.
