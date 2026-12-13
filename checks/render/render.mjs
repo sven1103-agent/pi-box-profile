@@ -380,6 +380,26 @@ export const checks = [
         );
       }
       /*
+       * Playwright's OWN browsers need the same form. `--browser firefox`, `--browser webkit`, and a plain
+       * `--headless` run all start a binary under `~/Library/Caches/ms-playwright`, which is a grant on this
+       * table or nowhere: the agent's table does not reach a server's sandbox. Same `optional`/`when` rule as
+       * the bundle, and for the same reason - an absent path in this list resolves without a word.
+       */
+      const cacheRow = /\{\s*path\s*=\s*"(\$\{\{\s*home\s*\}\}\/Library\/Caches\/ms-playwright)"\s*,\s*optional\s*=\s*true\s*,\s*when\s*=\s*"macos"\s*\}/.exec(text);
+      if (cacheRow === null) {
+        throw new Error(
+          "the rendered profile carries no optional, macOS-only read entry for ~/Library/Caches/ms-playwright. " +
+            "That is where Playwright keeps chrome-headless-shell, Chromium, Firefox and WebKit, so without it " +
+            "every engine except --browser chrome fails on a cache read - which reads as a Playwright fault.",
+        );
+      }
+      if (!body.includes("ms-playwright")) {
+        throw new Error(
+          "the ms-playwright grant is not inside [mcp.playwright.filesystem]. A grant in [agent.filesystem] " +
+            "does not reach the MCP server's own sandbox, so the browser stays exactly as blocked.",
+        );
+      }
+      /*
        * `exec` is refused BY NAME on a server table - measured, verbatim: "a stdio MCP server runs its whole
        * toolchain through broad exec on macOS, so it states no `exec` list; only `[agent.filesystem]` takes
        * `exec`". Writing one is a profile Box will not load, so it is refused here first.
@@ -390,12 +410,12 @@ export const checks = [
             "runs its toolchain through broad exec. The profile would not load at all.",
         );
       }
-      return "Chrome granted to the MCP server's own sandbox, optional and macOS-only, with no exec list";
+      return "Chrome and the Playwright browser cache both granted to the server's own sandbox, optional and macOS-only";
     },
   },
   {
     id: "render-grants-the-browser-its-mach-services",
-    title: "The Chromium rendezvous services sit in [mcp.playwright.mach], narrow and with both grants",
+    title: "Each engine's Mach services sit in [mcp.playwright.mach], narrow and with both grants",
     why:
       "The filesystem grant is only half of what a browser needs on macOS. A sandboxed process may register " +
       "and look up no Mach service Box does not add itself, and Chromium hands its own ports between " +
@@ -442,22 +462,41 @@ export const checks = [
          * org.chromium.* lets the box shadow every name a Chrome outside it uses, so the host browser can
          * fail to start while the box runs - the cost Box's own containment page states for a wide prefix.
          */
+        /*
+         * Each entry must be a vendor prefix this profile can justify, and no `com.apple.` name ever. Box
+         * refuses Apple's services outright - measured, `Mach service "com.apple.windowserver.*" is refused` -
+         * because they reach the clipboard, the keychain and app launch.
+         *
+         * The set is per ENGINE, not per profile: Chromium hands its ports between processes over its
+         * rendezvous service, Firefox over `org.mozilla.machname.<pid>` (and its plugin container), and the
+         * profile must carry each because `--browser` selects among them at run time.
+         */
+        const ALLOWED = [
+          /^org\.chromium\.Chromium\.MachPortRendezvousServer\.\*$/,
+          /^org\.mozilla\.machname\.\*$/,
+          /^org\.mozilla\.plugincontainer$/,
+        ];
         for (const entry of entries) {
           const name = /^"([^"]*)"$/.exec(entry)?.[1];
           if (name === undefined) {
             throw new Error("[mcp.playwright.mach] `" + key + "` holds a value that is not a quoted string: " + entry);
           }
-          if (!/^org\.chromium\.Chromium\.MachPortRendezvousServer\.\*$/.test(name)) {
+          if (/^com\.apple\./i.test(name)) {
             throw new Error(
-              "[mcp.playwright.mach] `" + key + "` names " + name + ", which is not the narrow Chromium " +
-                "rendezvous prefix. Keep it to org.chromium.Chromium.MachPortRendezvousServer.*: a wider " +
-                "`register` prefix lets the box take names a Chrome outside it uses, and a `com.apple.` name is " +
-                "refused by Box outright.",
+              "[mcp.playwright.mach] `" + key + "` names " + name + ". Box refuses every Apple service, in any " +
+                "letter case, because they reach the clipboard, the keychain and app launch.",
+            );
+          }
+          if (!ALLOWED.some((pattern) => pattern.test(name))) {
+            throw new Error(
+              "[mcp.playwright.mach] `" + key + "` names " + name + ", which is not a browser engine's own " +
+                "service. Keep each entry to Chromium's rendezvous prefix or Firefox's machname/plugincontainer: " +
+                "a wider `register` prefix lets the box take names a browser outside it uses.",
             );
           }
         }
       }
-      return "Chromium granted both rendezvous grants, narrow and macOS-only by Box's own handling";
+      return "both engines' Mach services granted under register and lookup, narrow and Apple-free";
     },
   },
 ];

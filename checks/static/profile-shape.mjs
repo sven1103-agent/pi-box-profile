@@ -103,57 +103,95 @@ export const checks = [
     },
   },
   {
-    id: "policy-permits-the-browser-an-mcp-server-launches",
-    title: "policy.dw permits shell:spawn for the Chrome binary, which no table can grant",
+    id: "policy-permits-every-browser-playwright-can-launch",
+    title: "policy.dw permits shell:spawn for each engine --browser can select, which no table can grant",
     why:
       "Box generates a `shell:spawn` permit for each server's OWN program and for each `[tool]`, and " +
       "nothing for a program those then start. Measured on box 0.4.1 from a Pi Central session: " +
       "Playwright MCP started, answered, and the browser was refused as " +
-      "`shell:spawn .../Google Chrome <default-deny>`. No `[mcp.<name>]` table can grant it - " +
-      "`filesystem` bounds the server's own file operations and a spawn is not one - so the profile " +
-      "either permits it here or the browser never starts, with the failure reading as a Playwright fault.",
+      "`shell:spawn <binary> <default-deny>`. No `[mcp.<name>]` table can grant it - `filesystem` bounds " +
+      "the server's own file operations and a spawn is not one. Playwright selects among four binaries " +
+      "(`chrome`, `chromium`, `chromium-headless-shell`, `firefox`, `webkit`), so a profile that permits " +
+      "only Chrome works for one of five and fails the rest as if Playwright were broken.",
     kind: "static",
     run({ root }) {
       const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");
-      const rule = /@id\("browser_spawn"\)[\s\S]*?;/.exec(text);
-      if (rule === null) {
-        throw new Error(
-          "policy.dw has no @id(\"browser_spawn\") rule. Box generates no spawn permit for a program an " +
-            "MCP server launches, so Chrome is refused as <default-deny> and every browser_* tool fails " +
-            "as if Playwright were broken.",
-        );
-      }
-      if (!/action == Box::Action::"shell:spawn"/.test(rule[0])) {
-        throw new Error("the browser_spawn rule is not a shell:spawn permit: " + rule[0].trim());
-      }
       /*
-       * `program_path`, compared EXACTLY. Measured: a rule naming a path that does not exist still loads
-       * and resolves without a word, so the comparison has to be exact for the rule to admit anything -
-       * and a `like` pattern or a bare filename would widen it to every program of that name.
+       * Each required permit, and what its absence costs. The DEFAULTS are the trap: `--headless` alone
+       * selects `chromium-headless-shell`, NOT Chrome, so the Chrome rule - the one added first - admits
+       * nothing in the configuration a reader is most likely to have.
        */
-      const path = /context\.input\.program_path\s*==\s*"([^"]+)"/.exec(rule[0]);
-      if (path === null) {
+      const required = [
+        {
+          id: "browser_spawn_chrome",
+          match: /==\s*"\/Applications\/Google Chrome\.app\/Contents\/MacOS\/Google Chrome"/,
+          why: "--browser chrome runs the operator's installed Chrome",
+        },
+        {
+          id: "browser_spawn_chromium_headless_shell",
+          match: /like\s*"~\/Library\/Caches\/ms-playwright\/chromium_headless_shell-\*\/[^"]*chrome-headless-shell"/,
+          why: "the DEFAULT --headless run uses chrome-headless-shell, not Chrome",
+        },
+        {
+          id: "browser_spawn_chromium",
+          match: /like\s*"~\/Library\/Caches\/ms-playwright\/chromium-\*\/[^"]*Google Chrome for Testing"/,
+          why: "a headed run without --browser chrome uses Playwright's own Chromium",
+        },
+        {
+          id: "browser_spawn_firefox",
+          match: /like\s*"~\/Library\/Caches\/ms-playwright\/firefox-\*\/[^"]*Nightly\.app\/Contents\/MacOS\/firefox"/,
+          why: "--browser firefox runs Playwright's Nightly build; there is no system-Firefox channel",
+        },
+        {
+          id: "browser_spawn_firefox_gpu_helper",
+          match: /like\s*"~\/Library\/Caches\/ms-playwright\/firefox-\*\/[^"]*Nightly GPU Helper"/,
+          why: "Firefox forks its GPU helper as a separate binary, so it is a separate spawn",
+        },
+        {
+          id: "browser_spawn_webkit_launcher",
+          match: /like\s*"~\/Library\/Caches\/ms-playwright\/webkit-\*\/pw_run\.sh"/,
+          why: "--browser webkit starts pw_run.sh, which selects and execs Playwright.app",
+        },
+        {
+          id: "browser_spawn_webkit",
+          match: /like\s*"~\/Library\/Caches\/ms-playwright\/webkit-\*\/[^"]*Playwright\.app\/Contents\/MacOS\/Playwright"/,
+          why: "the binary pw_run.sh execs is judged as its own spawn",
+        },
+      ];
+
+      const missing = [];
+      for (const want of required) {
+        const rule = new RegExp('@id\\("' + want.id + '\\"\\)[\\s\\S]*?;').exec(text);
+        if (rule === null) {
+          missing.push("no @id(\"" + want.id + "\") rule, but " + want.why);
+          continue;
+        }
+        if (!/action == Box::Action::"shell:spawn"/.test(rule[0])) {
+          missing.push("@id(\"" + want.id + "\") is not a shell:spawn permit");
+          continue;
+        }
+        if (!want.match.test(rule[0])) {
+          missing.push("@id(\"" + want.id + "\") does not name the program it exists for (" + want.why + ")");
+          continue;
+        }
+        /*
+         * Every program rule must be anchored under the Playwright cache or the Chrome bundle. A pattern
+         * that also matched, say, `~/Downloads/firefox` would admit a browser nothing here reviewed.
+         */
+        for (const [, pattern] of rule[0].matchAll(/like\s*"([^"]+)"/g)) {
+          if (!pattern.startsWith("~/Library/Caches/ms-playwright/")) {
+            missing.push("@id(\"" + want.id + "\") matches outside the Playwright cache: " + pattern);
+          }
+        }
+      }
+      if (missing.length > 0) {
         throw new Error(
-          "the browser_spawn rule does not compare context.input.program_path with ==. A rule on `program`, " +
-            "or on a `like` pattern, admits more than the one browser binary.",
+          missing.join("\n") +
+            "\nBox generates no spawn permit for a program an MCP server launches, so each engine needs its " +
+            "own rule here or it is refused as <default-deny>.",
         );
       }
-      if (!path[1].endsWith("/Google Chrome")) {
-        throw new Error("the browser_spawn rule admits " + path[1] + ", which is not Google Chrome's binary");
-      }
-      /*
-       * The macOS path is stated once, in this rule, and is inert elsewhere rather than guarded. A Dogwood
-       * rule cannot test the OS, so `when = "macos"` has no equivalent here - the check asserts the path is
-       * the bundle's rather than pretending a guard exists.
-       */
-      if (!path[1].startsWith("/Applications/Google Chrome.app/")) {
-        throw new Error(
-          "the browser_spawn path " + path[1] + " is not inside the Google Chrome bundle. The " +
-            "`[mcp.playwright.filesystem] read` grant beside it names /Applications/Google Chrome.app, and a " +
-            "permit for a different file admits a browser that grant does not cover.",
-        );
-      }
-      return "shell:spawn permitted for the Chrome binary, by exact program_path";
+      return required.length + " engine spawn permits present, each inside the Playwright cache or Chrome's bundle";
     },
   },
   {

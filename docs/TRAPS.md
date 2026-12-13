@@ -492,6 +492,28 @@ running this profile: the server started, answered, and then
 shell:spawn  /Applications/Google Chrome.app/Contents/MacOS/Google Chrome   <default-deny>
 ```
 
+The same profile, with only that Chrome rule added, still failed in the next run - on a different binary:
+
+```
+shell:spawn  .../chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell
+fs:read      ~/Library/Caches/ms-playwright
+```
+
+`--headless` does not run Chrome. Playwright's launch code reads
+`options.headless ? "chromium-headless-shell" : "chromium"`, so the first rule admitted nothing in the
+configuration the reader actually had. One permit per engine is the only shape that covers `--browser`: five
+binaries, counting Firefox's own Nightly build and its GPU helper, and WebKit's `pw_run.sh` launcher that then
+execs `Playwright.app`. There is no system-Firefox channel in Playwright, so `/Applications/Firefox.app`
+cannot substitute for its Nightly.
+
+Match the directory prefix, not the revision. Playwright pins a revision in `browsers.json` and downloads a new
+one on upgrade, so a rule naming one build silently stops admitting anything the next time - and the report is
+`Executable doesn't exist`, which names the browser and not the policy.
+
+Firefox's Mach names are not Chromium's either. Read out of the shipped Nightly binary, they are
+`org.mozilla.machname.<pid>` and the `org.mozilla.plugincontainer` shared list those processes use. A profile
+carrying only `org.chromium.*` starts Firefox and then aborts it as the processes fail to find each other.
+
 Box generates a `shell:spawn` permit for each server's own program and for each `[tool]`, and none for a
 program those start. `[mcp.<name>].filesystem` bounds the server's own file operations and a spawn is not one,
 so this is `policy.dw`'s business and there is no table that can express it. Three grants, each one alone
@@ -500,10 +522,11 @@ reading as the fix: the bundle `read`, the `mach` table, and the spawn permit.
 An exact `program_path`, not `program`: Box's own generated rules pair the two, but the path alone identifies
 this binary, and a rule on the name would admit anything else called `Google Chrome`.
 
-**What this repository does.** `[mcp.playwright.filesystem]` carries
-`{ path = "/Applications/Google Chrome.app", optional = true, when = "macos" }`,
-`[mcp.playwright.mach]` carries the rendezvous prefix under both `register` and `lookup`, and `policy.dw`
-carries `@id("browser_spawn")`.
+**What this repository does.** `[mcp.playwright.filesystem]` carries two optional, macOS-only reads - the
+Google Chrome bundle and `${{ home }}/Library/Caches/ms-playwright` - so every engine `--browser` can select
+has its files. `[mcp.playwright.mach]` carries Chromium's rendezvous prefix and Firefox's `machname` and
+`plugincontainer`, each under both `register` and `lookup`. `policy.dw` carries seven spawn permits, one per
+engine binary, every pattern anchored at the Playwright cache or the Chrome bundle.
 
 Two details are load-bearing and both are easy to lose:
 
