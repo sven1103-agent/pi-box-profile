@@ -905,6 +905,36 @@ export const checks = [
         }
       }
 
+      /*
+       * The SPAWN permit, asked of the resolved policy rather than of this repository's text. The two
+       * other grants - the bundle read and the Mach table - are necessary and not sufficient: Box
+       * generates a spawn permit for the server's own program and nothing for the browser it launches,
+       * so a resolved profile without this rule starts Playwright and refuses Chrome. Measured on
+       * 0.4.1 from a Pi Central session, `shell:spawn .../Google Chrome <default-deny>`.
+       *
+       * A `[filesystem] read` grant does NOT appear as a spawn permit, and a spawn permit cannot
+       * substitute for the read: the two are different actions on different surfaces.
+       */
+      const policy = typeof document?.policy === "string" ? document.policy : JSON.stringify(document?.policy ?? "");
+      if (!/@id\("browser_spawn"\)/.test(policy)) {
+        throw new Error(
+          "the resolved policy has no browser_spawn rule. Box generates a `shell:spawn` permit for the MCP " +
+            "server's own program and for each tool, and none for the browser the server launches - so Chrome " +
+            "is refused as <default-deny> and every browser_* tool fails as if Playwright were broken.",
+        );
+      }
+      if (
+        !/permit \(principal, action == Box::Action::"shell:spawn", resource\)[\s\S]{0,400}?program_path == "\/Applications\/Google Chrome\.app\/Contents\/MacOS\/Google Chrome"/.test(
+          policy,
+        )
+      ) {
+        throw new Error(
+          "browser_spawn does not survive resolution as a shell:spawn permit on the exact Chrome binary path. " +
+            "A rule naming a path that does not exist still loads, so a resolved rule that names anything else " +
+            "is a permit that silently admits nothing.",
+        );
+      }
+
       const contain = table?.network?.contain_egress;
       if (contain === false) {
         throw new Error(

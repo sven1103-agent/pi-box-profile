@@ -61,7 +61,7 @@ npm run check:host          # prepare --clean, then the host and exec kinds
 | `exec` | `box`, a staged profile | does Box still *refuse* the profiles this repository avoids writing |
 | `runner` | node | is the runner itself honest — do repeated `--kind` flags accumulate, does a typo fail loudly |
 
-86 checks: 40 static, 11 render, 8 bootstrap, 18 host, 5 exec, 4 runner. Every check declares an `id`, a
+87 checks: 41 static, 11 render, 8 bootstrap, 18 host, 5 exec, 4 runner. Every check declares an `id`, a
 `title` and a `why`; the `why` says what breaks silently when the check stops holding.
 
 `exec` is the kind that makes the rest mean anything: it breaks a staged fixture on purpose and asserts Box

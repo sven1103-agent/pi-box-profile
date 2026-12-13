@@ -485,9 +485,25 @@ a Chrome outside the box from starting while the box runs.
 
 `register` and `lookup` are separate grants and both are needed; a table carrying one reads as done.
 
+**And the browser needs a spawn permit, which no table grants.** Measured on 0.4.1 from a Pi Central session
+running this profile: the server started, answered, and then
+
+```
+shell:spawn  /Applications/Google Chrome.app/Contents/MacOS/Google Chrome   <default-deny>
+```
+
+Box generates a `shell:spawn` permit for each server's own program and for each `[tool]`, and none for a
+program those start. `[mcp.<name>].filesystem` bounds the server's own file operations and a spawn is not one,
+so this is `policy.dw`'s business and there is no table that can express it. Three grants, each one alone
+reading as the fix: the bundle `read`, the `mach` table, and the spawn permit.
+
+An exact `program_path`, not `program`: Box's own generated rules pair the two, but the path alone identifies
+this binary, and a rule on the name would admit anything else called `Google Chrome`.
+
 **What this repository does.** `[mcp.playwright.filesystem]` carries
-`{ path = "/Applications/Google Chrome.app", optional = true, when = "macos" }`, and `[mcp.playwright.mach]`
-carries the rendezvous prefix under both `register` and `lookup`.
+`{ path = "/Applications/Google Chrome.app", optional = true, when = "macos" }`,
+`[mcp.playwright.mach]` carries the rendezvous prefix under both `register` and `lookup`, and `policy.dw`
+carries `@id("browser_spawn")`.
 
 Two details are load-bearing and both are easy to lose:
 

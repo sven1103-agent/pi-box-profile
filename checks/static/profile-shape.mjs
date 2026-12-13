@@ -103,6 +103,60 @@ export const checks = [
     },
   },
   {
+    id: "policy-permits-the-browser-an-mcp-server-launches",
+    title: "policy.dw permits shell:spawn for the Chrome binary, which no table can grant",
+    why:
+      "Box generates a `shell:spawn` permit for each server's OWN program and for each `[tool]`, and " +
+      "nothing for a program those then start. Measured on box 0.4.1 from a Pi Central session: " +
+      "Playwright MCP started, answered, and the browser was refused as " +
+      "`shell:spawn .../Google Chrome <default-deny>`. No `[mcp.<name>]` table can grant it - " +
+      "`filesystem` bounds the server's own file operations and a spawn is not one - so the profile " +
+      "either permits it here or the browser never starts, with the failure reading as a Playwright fault.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");
+      const rule = /@id\("browser_spawn"\)[\s\S]*?;/.exec(text);
+      if (rule === null) {
+        throw new Error(
+          "policy.dw has no @id(\"browser_spawn\") rule. Box generates no spawn permit for a program an " +
+            "MCP server launches, so Chrome is refused as <default-deny> and every browser_* tool fails " +
+            "as if Playwright were broken.",
+        );
+      }
+      if (!/action == Box::Action::"shell:spawn"/.test(rule[0])) {
+        throw new Error("the browser_spawn rule is not a shell:spawn permit: " + rule[0].trim());
+      }
+      /*
+       * `program_path`, compared EXACTLY. Measured: a rule naming a path that does not exist still loads
+       * and resolves without a word, so the comparison has to be exact for the rule to admit anything -
+       * and a `like` pattern or a bare filename would widen it to every program of that name.
+       */
+      const path = /context\.input\.program_path\s*==\s*"([^"]+)"/.exec(rule[0]);
+      if (path === null) {
+        throw new Error(
+          "the browser_spawn rule does not compare context.input.program_path with ==. A rule on `program`, " +
+            "or on a `like` pattern, admits more than the one browser binary.",
+        );
+      }
+      if (!path[1].endsWith("/Google Chrome")) {
+        throw new Error("the browser_spawn rule admits " + path[1] + ", which is not Google Chrome's binary");
+      }
+      /*
+       * The macOS path is stated once, in this rule, and is inert elsewhere rather than guarded. A Dogwood
+       * rule cannot test the OS, so `when = "macos"` has no equivalent here - the check asserts the path is
+       * the bundle's rather than pretending a guard exists.
+       */
+      if (!path[1].startsWith("/Applications/Google Chrome.app/")) {
+        throw new Error(
+          "the browser_spawn path " + path[1] + " is not inside the Google Chrome bundle. The " +
+            "`[mcp.playwright.filesystem] read` grant beside it names /Applications/Google Chrome.app, and a " +
+            "permit for a different file admits a browser that grant does not cover.",
+        );
+      }
+      return "shell:spawn permitted for the Chrome binary, by exact program_path";
+    },
+  },
+  {
     id: "policy-carries-no-path-denies",
     title: "policy.dw denies no path, because only [filesystem] binds the agent's own tools",
     why:

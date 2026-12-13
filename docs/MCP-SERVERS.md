@@ -123,6 +123,22 @@ Six measured points:
   clipboard, the keychain, and app launch. Measured on box 0.4.1: `Mach service "com.apple.windowserver.*" is
   refused: Apple's com.apple. services can reach the clipboard or the keychain, or open apps outside the box`.
   The profile would not load at all.
+- **The browser also needs its own `shell:spawn` permit, and no table can grant it.** Box generates a
+  `shell:spawn` permit for each server's *own* program and for each `[tool]`, and nothing for a program those
+  then start. Measured on box 0.4.1 from a Pi Central session: the server started, answered, and Chrome was
+  refused as `shell:spawn /Applications/Google Chrome.app/Contents/MacOS/Google Chrome <default-deny>`.
+  `filesystem` bounds the server's own file operations, and a spawn is not one, so it belongs in `policy.dw`:
+
+  ```cedar
+  @id("browser_spawn")
+  permit (principal, action == Box::Action::"shell:spawn", resource)
+  when { context.input.program_path == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" };
+  ```
+
+  The comparison is **exact on `program_path`**. Measured: a rule naming a path that does not exist still
+  loads and resolves without a word, so a typo here is a permit that silently admits nothing — and `program`
+  would additionally admit anything else called `Google Chrome`. Three grants, then, and each one alone
+  reads as the fix: the bundle read, the Mach table, and this permit.
 - **`read` is the FILESYSTEM half of the grant.** A server table takes six lists and refuses `exec` **by name** — *"a stdio MCP
   server runs its whole toolchain through broad exec on macOS, so it states no `exec` list"*. Writing one is a
   profile Box will not load, and `render-grants-the-browser-to-the-mcp-server-that-starts-it` refuses it first.
