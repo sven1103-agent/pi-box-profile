@@ -320,8 +320,35 @@ target = "pi/auth.json"
 optional = true
 sync = true
 
+# TMPDIR is OUTSIDE the box directory, and that is the whole point. Box sets its own default to
+# ${{ storage.tmp }} - .../.strands/box/storage/<profile>/default/agent/tmp - and the Shell REFUSES
+# that: "the reachable paths check is deny-only and runs after policy. It refuses host filesystem
+# access outside the hosted filesystem roots, inside the box directory ... whatever a `permit` says"
+# (docs/design/shell.md). So the default is a temp directory the agent's own shell cannot write to,
+# and `mktemp -d` falls back to /tmp, which the Shell holds in memory only: the file is gone when the
+# command ends. Measured from a boxed session: TMPDIR unset for the shell, /tmp refused, mktemp
+# resolving to /tmp/tmp.aaaaaa.
+#
+# ~/.cache is under the operator's home, so it IS a hosted root and a grant on it works. It is also
+# outside the box directory, so the reachable-paths check does not fire.
 [agent.env]
 PI_CODING_AGENT_DIR = "${{ storage.pi }}"
+TMPDIR = "${{ home }}/.cache/pi-box-profile/tmp"
+
+# TMPDIR alone is not enough: a path is reachable only where a list names it. These four lists are
+# the ones an fs:* decision can be raised for - read, write, delete and move - because a temp
+# directory that can be created but not removed is not a temp directory. Box refuses `exec` and
+# `metadata` on a non-agent table, but this IS [agent.filesystem], so the eight lists are legal here.
+#
+# No `optional`, and the difference is measured rather than assumed. An OPTIONAL entry whose path is
+# absent is DROPPED silently, leaving the agent with a TMPDIR it cannot use - the shape recorded in
+# docs/TRAPS.md #21. A required one is REFUSED, and the run stops:
+#
+#   error[B0102]: `[agent]` filesystem entry ".../tmp" is refused: ... is not there:
+#   No such file or directory (os error 2)
+#
+# Refusing is the better failure, so the entry is required and `bin/install.sh` creates the
+# directory.
 
 # --- NODE'S OPENSSL CONFIGURATION FILE ------------------------------------------------
 #
@@ -349,6 +376,17 @@ read_file = [
   { path = "/opt/homebrew/etc/openssl@4/openssl.cnf", optional = true, when = "macos" },
   { path = "/opt/homebrew/etc/openssl@3/openssl.cnf", optional = true, when = "macos" },
 ]
+# The directory [agent.env] names as TMPDIR, granted on the same table. A path is reachable only
+# where a list names it, so naming it in `env` without naming it here leaves the agent with a temp
+# directory its own tools cannot open.
+#
+# `read` and `write` only. DELIBERATELY NO `exec`: [agent.filesystem] `exec` is what lets the agent
+# run a program it created during the run, and a temp directory is exactly where an agent would put
+# one. Temp files are data; granting execution there would turn "somewhere to write scratch output"
+# into "somewhere to install a binary", which is a different permission and not one this profile's
+# other rules anticipate.
+read  = ["${{ home }}/.cache/pi-box-profile/tmp"]
+write = ["${{ home }}/.cache/pi-box-profile/tmp"]
 
 # --- THE BROWSER AN MCP SERVER STARTS ---------------------------------------------------
 #

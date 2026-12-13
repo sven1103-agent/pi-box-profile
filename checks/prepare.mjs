@@ -85,6 +85,16 @@ export function stage({ clean = false } = {}) {
   mkdirSync(join(paths.profiles, NAME), { recursive: true });
   mkdirSync(join(paths.plugins, "keychain"), { recursive: true });
   mkdirSync(paths.projection, { recursive: true });
+  /*
+   * The agent's TMPDIR. Box REFUSES a non-optional [agent.filesystem] entry whose path is absent -
+   * measured on this workflow: "a grant on a path that does not exist grants nothing and says so
+   * nowhere", and the run stops. So the staging creates it, exactly as bin/install.sh does.
+   *
+   * It is under the OPERATOR's home, not the staged one: `renderProfile` below is given
+   * `process.env.HOME`, so `${{ home }}` expands to the operator's home. Creating it under
+   * `paths.home` looked right and left the run refusing a path under /Users/<runner>.
+   */
+  mkdirSync(join(process.env.HOME, ".cache", "pi-box-profile", "tmp"), { recursive: true });
   mkdirSync(paths.readerDir, { recursive: true });
 
   // Plugin and reader first: Box resolves `plugins` before the profile's own tables.

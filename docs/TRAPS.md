@@ -1173,6 +1173,35 @@ template, `mktemp -d ./.pi-box-signing.XXXXXX`, and removed again.
 
 Two denials, one mistake: choosing a path for the Shell instead of asking what the Shell may write.
 
+**Why `$TMPDIR` is `/tmp` here, and why that is Box's own fault.** Box sets `TMPDIR` to
+`${{ storage.tmp }}`, which resolves to `~/.strands/box/storage/<profile>/default/agent/tmp` —
+**inside the box directory**. From Box's `docs/design/shell.md`:
+
+> The reachable paths check is deny-only and runs after policy. It refuses host filesystem access
+> outside the hosted filesystem roots, inside the box directory, and to the `box.toml` and policy
+> this run loaded, **whatever a `permit` says**.
+
+So the temp directory the box hands the agent is one its own shell cannot write to, and `mktemp`
+falls through to `/tmp` — which the Shell holds in memory only, for one command, so a file written
+there is gone when the command ends. "Grant `/tmp`" cannot fix it: the refusal happens after policy
+and ignores permits.
+
+Two further facts decide the shape of any fix:
+
+- **Interpreter state does not persist between requests.** Each `sh`/`bash`/`zsh` command is a fresh
+  brokered request, so a variable exported in one is unset in the next. Exporting `TMPDIR` from a
+  command prefix does not carry.
+- **`TMPDIR` must name a hosted root.** The operator home, the agent home and the workspace are the
+  hosted roots, so a path under `$HOME` works and a path under `~/.strands` cannot.
+
+**What this repository does.** `[agent.env] TMPDIR` names `${{ home }}/.cache/pi-box-profile/tmp`,
+under the operator's home and outside the box directory; `[agent.filesystem]` grants it `read` and
+`write`; `bin/install.sh` creates it, because Box drops a grant whose path is absent. No `exec` — a
+temp directory that can be run from is an install location, not scratch space.
+
+`render-gives-the-agent-a-temp-directory-it-can-reach` refuses a `TMPDIR` under `~/.strands`, or one
+named in `env` without a grant on the agent's own table.
+
 ---
 
 ## 42. `git config --global` reads the human's file, and a wrong author is a successful commit
@@ -1295,3 +1324,5 @@ Two parser traps found while checking it, both of which reported a correct file 
 - a gitconfig has `[section]` headers, not the `section.key = value` shape `git config --list` prints;
 - git treats section and key names case-insensitively, so `gpg.ssh.allowedSignersFile` and
   `gpg.ssh.allowedsignersfile` are one key — a case-sensitive lookup found `undefined`.
+
+---
