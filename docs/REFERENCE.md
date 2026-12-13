@@ -126,10 +126,13 @@ wrapper, and passing it through produces a 401 that names no cause. A plaintext 
 | --- | --- |
 | `shell_commands` | `shell:exec` |
 | `dev_null` | `fs:read` and `fs:write` on `/dev/null` |
+| `urandom_read` | `fs:read` on `/dev/urandom`, so the Shell's `mktemp` can generate a distinct name |
 | `loopback_mcp_range` | `net:connect` to `localhost`, `127.0.0.1` or `::1` on ports 3100–3199 |
 
 No path deny belongs here: a rule in this file binds the box's shell and its Monty interpreter, not the
-agent's file tools. No hand-written `net:connect` permit belongs here either — a route is what lets the agent
+agent's file tools. The one path *permit* besides `/dev/null` is `/dev/urandom`: Box grants that read to the
+agent and to each tool but not to the Shell, and without it every name `mktemp` generates is `aaaaaa`, so the
+second call fails with `File exists`. No hand-written `net:connect` permit belongs here either — a route is what lets the agent
 reach a host, and Box generates that permit itself.
 
 ## Check kinds and their counts
