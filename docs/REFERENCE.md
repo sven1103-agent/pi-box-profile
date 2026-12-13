@@ -128,25 +128,31 @@ wrapper, and passing it through produces a 401 that names no cause. A plaintext 
 | `dev_null` | `fs:read` and `fs:write` on `/dev/null` |
 | `urandom_read` | `fs:read` on `/dev/urandom`, so the Shell's `mktemp` can generate a distinct name |
 | `loopback_mcp_range` | `net:connect` to `localhost`, `127.0.0.1` or `::1` on ports 3100–3199 |
+| `loopback_request_range` | `http:request` to the same hosts and ports; the gateway asks this after the connect |
 
 No path deny belongs here: a rule in this file binds the box's shell and its Monty interpreter, not the
 agent's file tools. The one path *permit* besides `/dev/null` is `/dev/urandom`: Box grants that read to the
 agent and to each tool but not to the Shell, and without it every name `mktemp` generates is `aaaaaa`, so the
 second call fails with `File exists`. No hand-written `net:connect` permit belongs here either — a route is what lets the agent
-reach a host, and Box generates that permit itself.
+reach a host, and Box generates that permit itself. The two loopback rules are the one exception: a service on
+this machine cannot have a route, and a loopback client needs both decisions.
+
+**A local server cannot bind a port.** Its sandbox has no `network-bind`, and no profile key grants one;
+`contain_egress = false` gives outbound reach and still no bind. `[[agent.ingress]]` is the supported way
+to serve on a port — the agent listens and the box relays in. See [MCP servers](MCP-SERVERS.md).
 
 ## Check kinds and their counts
 
 | Kind | Count | Needs |
 | --- | --- | --- |
-| `static` | 41 | nothing |
+| `static` | 42 | nothing |
 | `render` | 12 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-88 in total.
+89 in total.
 
 ## npm scripts
 

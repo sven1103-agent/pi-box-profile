@@ -29,6 +29,10 @@ One line per change, and the issue number when one exists.
   identity, the SSH key and `gh` unusable in a box.
 - The check suite strips `node_modules/.bin` from the PATH it hands Box, so `npm run check:host` and a
   plain `node` run agree.
+- Loopback is documented for what it is: the agent's own connections, not a listening server. A local MCP
+  server cannot bind a port at all, and `[[agent.ingress]]` is the supported way to serve on one.
+- `loopback_request_range`, because a loopback client is refused at `http:request` after `net:connect` is
+  permitted, and the agent saw that as a 403 that read like a bad credential.
 - A temp directory the agent's shell can actually write: `TMPDIR` is Box's own storage, exported into the Shell
   by `shellCommandPrefix`, with an `fs:read` permit for `/dev/urandom` so `mktemp` stops returning `aaaaaa`.
 - `npm run check:static` runs on a machine with no agent tree, so the offline kinds no longer die at
