@@ -47,7 +47,14 @@ policies = ["policy.dw"]
 # in its configuration, and the agent can read any environment key kept in that copy. It covers
 # servers added later without touching this file.
 #
-# A server that listens on a port needs the loopback permit in policy.dw; see the note there.
+# A server started with `--port` CANNOT BIND in its own sandbox, whatever this profile says. Measured
+# on box 0.4.1: `net.createServer().listen(3165, "127.0.0.1")` inside a local MCP server's sandbox
+# returns `EPERM`, and no profile key grants a bind. Neither `[mcp.<name>].network.contain_egress =
+# false` nor `[agent.ingress]` changes it - the first renders outbound-only reach, and the second
+# grants the bind to the BOX's own listener, not to the server. docs/MCP-SERVERS.md records it.
+#
+# The loopback permit in policy.dw is therefore about the AGENT's own connections, and the supported
+# way to serve on a port is the reverse direction: the agent listens, and Box relays to it.
 [options]
 pi.import-mcp = true
 

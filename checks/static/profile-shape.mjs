@@ -234,14 +234,68 @@ export const checks = [
     },
   },
   {
+    id: "policy-permits-both-loopback-decisions",
+    title: "policy.dw permits http:request on the same loopback band as net:connect",
+    why:
+      "The gateway asks net:connect for a connection and then http:request for the request inside it, and a " +
+      "permit on one does not cover the other. Measured on box 0.4.1, an agent reaching a loopback service " +
+      "with only the connect rule present got `http:request gate: policy denied this operation on " +
+      "'127.0.0.1:3125/mcp' [default-deny]`, which reaches the agent as `403 blocked by egress control` and " +
+      "reads like a rejected credential. The two rules must also name the same hosts and the same band, or a " +
+      "connection is admitted to a destination its request is then refused at.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");
+      const bands = {};
+      for (const block of text.split(/\n(?=@id\()/)) {
+        const code = block.split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+        if (!/localhost|127\.0\.0\.1/.test(code)) continue;
+        const action = /Box::Action::"([a-z:]+)"/.exec(code)?.[1];
+        if (action === undefined) continue;
+        const bounds = [...code.matchAll(/context\.input\.port\s*([<>]=?)\s*(\d+)/g)].map((found) => found[1] + found[2]);
+        bands[action] = bounds.sort().join(" ");
+      }
+      const missing = ["net:connect", "http:request"].filter((action) => bands[action] === undefined);
+      if (missing.length > 0) {
+        throw new Error(
+          "policy.dw grants no loopback " +
+            missing.join(" and no ") +
+            ". A loopback client needs both: the gateway decides the connection as net:connect and the " +
+            "request inside it as http:request, and the agent sees the second refusal as a 403.",
+        );
+      }
+      if (bands["net:connect"] !== bands["http:request"]) {
+        throw new Error(
+          "the loopback band differs between net:connect (" +
+            bands["net:connect"] +
+            ") and http:request (" +
+            bands["http:request"] +
+            "). A connection admitted by one and refused by the other reaches the agent as a 403 on a " +
+            "destination the policy appears to allow.",
+        );
+      }
+      const hosts = ["localhost", "127.0.0.1", "::1"].filter((name) => !text.includes('"' + name + '"'));
+      if (hosts.length > 0) {
+        throw new Error(
+          "no loopback rule names " +
+            hosts.join(", ") +
+            ". Playwright's client connects to `localhost` and a config may name any spelling, so a rule " +
+            "listing one of the three reads correct and never matches another.",
+        );
+      }
+      return "loopback permissions agree on both decisions over " + bands["net:connect"];
+    },
+  },
+  {
     id: "policy-grants-no-network",
     title: "policy.dw hands out no network permit; every destination comes from a route",
     why:
       "A hand-written net:connect permit is a second way to reach a host that no route governs, so it " +
       "would not appear in the list of routes anyone reviews. Box generates the permits for each " +
-      "route itself. The ONE exception is a loopback address on a narrow port range: an MCP server " +
-      "that listens locally cannot have a route, because a route names a remote host. Any permit that " +
-      "omits an id, or reaches a non-loopback host, is still refused here.",
+      "route itself. The ONE exception is a loopback address on a narrow port range: a service on this " +
+      "machine cannot have a route, because a route names a remote host. A loopback client needs BOTH " +
+      "net:connect and http:request - the gateway asks one and then the other - so the exception covers " +
+      "each on the same band. Any permit that omits an id, or reaches a non-loopback host, is refused.",
     kind: "static",
     run({ root }) {
       const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");

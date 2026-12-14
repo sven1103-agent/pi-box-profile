@@ -1241,6 +1241,63 @@ the rules cover, and a missing `/dev/urandom` permit. Each clause was reverted a
 
 ---
 
+## 41b. A local MCP server cannot bind a port, and no profile key changes that
+
+The profile permitted loopback for months on the strength of a note that said the rule let a listening MCP
+server work. It never could. A server started with `--port` failed with:
+
+```
+LEAF-BIND FAILED: EPERM listen EPERM: operation not permitted 127.0.0.1:3165
+```
+
+Three measurements, one per guess at a fix, and every one of them `EPERM`:
+
+| Guess | Result |
+| --- | --- |
+| `net.createServer().listen(3165, "127.0.0.1")` in the server's own sandbox | `EPERM` |
+| the same in a **tool's** sandbox, which shares the boundary code | `EPERM` |
+| a tool with `[tool.<name>.network] contain_egress = false` | `EPERM` — `AllowAll` renders outbound only |
+
+The reason is in Box's source rather than in its documentation, and it is why no `[mcp.*]` or `[tool.*]` key
+reaches it. The agent's network is `Network::Localhost { connect, listen }`, and `listen` is filled from
+`[[agent.ingress]]` `workload_port` — the port the **box** binds outside the sandbox. A leaf gets the same
+`connect` list and an **empty** `listen` (`crates/box/src/run/contain/boundary.rs`), and `Network::AllowAll`
+renders `network-outbound` alone (`crates/containment/src/backend/macos/seatbelt.rs`). Box's own test names
+the consequence: *"`[[agent.ingress]]` reaches the agent and no tool"*.
+
+**The supported direction is the reverse: the agent listens, the box relays in.**
+
+```toml
+[[agent.ingress]]
+listen        = "127.0.0.1:3131"
+workload_port = 3123
+```
+
+Measured working: the agent listened on 3123 and a plain host `curl http://127.0.0.1:3131/` returned
+`served-by-the-agent`. Two limits on that: `listen` and `workload_port` must differ on macOS — the agent
+shares the host's network, so Box refuses one port for both — and an ingress reaches the agent alone.
+
+**Shell's own `curl` refuses loopback regardless of policy.** A deny-only floor in Strands Shell refuses
+any URL whose host is `localhost` or a private address (`crates/shell/src/floor.rs`), so `curl
+http://127.0.0.1:3110/` answers `curl: access denied: 127.0.0.1` even with both permits in place. That is
+the same shape as `/tmp` in 41a: it runs after policy and ignores permits. A real client — node's `http`
+through `$HTTP_PROXY` — reaches the same service and gets `STATUS 200 BODY host-service-ok`, so the
+permit is what admits it and the Shell's floor is what refuses `curl`. Use a client whose egress is
+proxied rather than Shell's built-in `curl` when reaching a loopback service.
+
+**`net:connect` is not the whole of a loopback client either.** With the connect rule present and no
+`http:request` rule, the agent reached its own loopback port through the gateway and got:
+
+```
+http:request gate: policy denied this operation on '127.0.0.1:3125/mcp' [default-deny]
+```
+
+which arrives in the agent as `403 blocked by egress control` and reads like a rejected credential. Both
+decisions are one permission from a client's point of view, so `policy.dw` carries both on the same hosts
+and band, and `policy-permits-both-loopback-decisions` refuses a file where they disagree.
+
+---
+
 ## 42. `git config --global` reads the human's file, and a wrong author is a successful commit
 
 A box reported:
