@@ -146,13 +146,13 @@ to serve on a port — the agent listens and the box relays in. See [MCP servers
 | Kind | Count | Needs |
 | --- | --- | --- |
 | `static` | 42 | nothing |
-| `render` | 12 | node |
+| `render` | 13 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-89 in total.
+90 in total.
 
 ## npm scripts
 

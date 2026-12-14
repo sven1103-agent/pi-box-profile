@@ -129,6 +129,59 @@ export const checks = [
     },
   },
   {
+    id: "render-lets-the-browser-reach-the-network-it-was-given",
+    title: "A contained browser would load nothing, so the server's egress is native and the table says so",
+    why:
+      "A contained leaf is rendered with outbound reach to the gateway's own port and NO resolver, and Chrome " +
+      "does not read HTTPS_PROXY - so a contained browser answers every navigation with " +
+      "ERR_NAME_NOT_RESOLVED or ERR_ACCESS_DENIED, and the run's records.jsonl holds no net:connect at all, " +
+      "because the traffic never reached the gateway. Measured on box 0.4.1: removing " +
+      "`[mcp.playwright.network] contain_egress = false` makes every page fail to load while the profile " +
+      "still resolves and every other check still passes, which is exactly the silent failure this file is " +
+      "for. The trade the setting makes is real - gateway decisions, credential injection and per-request " +
+      "records are all lost for the browser - so it is asserted rather than assumed, and asserted in the " +
+      "server's OWN table, because a sibling table would not reach it.",
+    kind: "render",
+    run({ home }) {
+      const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
+      const table = /^\[mcp\.playwright\.network\]\s*$([\s\S]*?)(?=^\[|\Z)/m.exec(text);
+      if (table === null) {
+        throw new Error(
+          "no [mcp.playwright.network] table, so the browser is contained. A contained leaf reaches the " +
+            "gateway's port and nothing else, and Chrome ignores HTTPS_PROXY, so every navigation fails " +
+            "with ERR_NAME_NOT_RESOLVED or ERR_ACCESS_DENIED and no gateway record explains it.",
+        );
+      }
+      if (!/^contain_egress\s*=\s*false\s*$/m.test(table[1])) {
+        throw new Error(
+          "[mcp.playwright.network] does not set contain_egress = false. Any other value leaves the browser " +
+            "with no resolver and no proxy it honours, which is a browser that loads nothing.",
+        );
+      }
+      /*
+       * The two gates a `file:` page passes, and both are needed. The flag unblocks the scheme; the
+       * server's filesystem table decides whether the browser may read the file. A profile with the flag
+       * and no project grant is the shape that produced ERR_ACCESS_DENIED for a page in the workspace.
+       */
+      if (/contain_egress\s*=\s*false/.test(tableBody(text, "agent.env"))) {
+        throw new Error("[agent.env] names contain_egress; it belongs in the server's own network table");
+      }
+      /*
+       * Placement is load-bearing: the renderer appends projection/routes.toml to the end, so a table
+       * written after the first [egress.*] header is parsed as a route key and the setting is lost.
+       */
+      const network = /^\[mcp\.playwright\.network\]\s*$/m.exec(text)?.index ?? -1;
+      const firstRoute = text.search(/^\[egress\./m);
+      if (firstRoute !== -1 && network > firstRoute) {
+        throw new Error(
+          "[mcp.playwright.network] is written after the first [egress.*] route, so TOML parses it as a " +
+            "route key and the browser is contained again. Move it above the routes.",
+        );
+      }
+      return "browser egress is native, in the server's own table, before the routes";
+    },
+  },
+  {
     id: "render-still-refuses-a-real-render-with-no-agent-tree",
     title: "A render that would be installed refuses to run when no agent tree holds the operator's identity",
     why:

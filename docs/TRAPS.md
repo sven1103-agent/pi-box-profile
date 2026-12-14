@@ -1298,6 +1298,51 @@ and band, and `policy-permits-both-loopback-decisions` refuses a file where they
 
 ---
 
+## 41c. A contained browser loads nothing, and the profile resolved the whole time
+
+A session recorded `net::ERR_ACCESS_DENIED` for a `file://` page and `EPERM` for a loopback server, and
+concluded that "loopback needs an egress destination for 127.0.0.1:<port>". Both halves of that were
+wrong, and the second one would have cost another session to find out.
+
+**The browser's traffic never reaches the gateway.** Measured on box 0.4.1 with the browser contained:
+
+```
+https://github.com     ->  net::ERR_NAME_NOT_RESOLVED
+https://github.com     ->  0 mentions of github.com in records.jsonl, 0 net:connect for it
+```
+
+A contained leaf is rendered with `(allow network-outbound (remote tcp "localhost:<proxy>"))` and
+nothing else - no resolver, no direct IP (`crates/containment/src/backend/macos/seatbelt.rs`). The proxy
+is offered through `HTTPS_PROXY`, and **Chrome ignores that variable**: it reads a proxy from macOS
+network settings or `--proxy-server`, and Playwright MCP exposes no flag for the latter. So a contained
+browser cannot resolve a name and cannot open a socket, and no `[egress.*]` route or loopback permit can
+change that, because the connection is refused before any policy decision exists.
+
+`[mcp.playwright.network] contain_egress = false` renders `Network::AllowAll` - outbound to any IP host
+plus the system resolver - and the same three navigations became `LOADED: GitHub`,
+`LOADED: <title>`, `LOADED: loopback-probe`. The cost is that the browser bypasses the gateway
+entirely: no decision, no injection, no per-request record.
+
+**`file://` is a second, independent gate.** `--allow-unrestricted-file-access` unblocks the scheme, and
+Box's own docs say so. The file then still has to be readable by the *browser*, which is judged against
+`[mcp.playwright.filesystem]` and not against `[agent.filesystem]`:
+
+```
+file://<project>/page.html      ->  loaded, innerText read back
+file:///private/tmp/page.html   ->  net::ERR_ACCESS_DENIED
+```
+
+Box adds the project to every declared server, so the rule is "write the page into the project". Widening
+it to `$TMPDIR` or the operator's home would give a remote page a way to read what the deny list keeps
+out.
+
+**The other two errors in that record were diagnoses, not measurements.** `setsid` does not exist on
+macOS at all, so the shell was not routing the spawn through it; `nohup` is refused as
+`policy denied this operation on '/usr/bin/nohup'`, which is a policy refusal with a policy message.
+And `/tmp` is refused for read and write, as everywhere; a log belongs in the project.
+
+---
+
 ## 42. `git config --global` reads the human's file, and a wrong author is a successful commit
 
 A box reported:
