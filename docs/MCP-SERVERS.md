@@ -105,6 +105,67 @@ Two limits worth knowing before designing around it:
 - **An ingress reaches the agent, not a server.** Box's own test names it: *"`[[agent.ingress]]`
   reaches the agent and no tool"*. A leaf cannot accept an inbound connection at all.
 
+### Do not also write `ingress = true`
+
+`[[agent.ingress]]` goes in the profile, and **nothing else does**. The compiler sets
+`[experimental-features] ingress = true` itself when a profile declares any ingress row
+(`crates/cli/profile/src/compile.rs`), and a profile that writes that key is REFUSED:
+
+```
+`[experimental-features]` holds the unknown key `ingress`;
+`[experimental-features]` holds `native-filesystem-policy`, `when`
+```
+
+which is `check_experimental_features` in `crates/cli/profile/src/lang.rs` — a profile's
+`[experimental-features]` takes `native-filesystem-policy` only, while `ingress` is a field of the
+**box record** (`crates/box/src/record/config/mod.rs`) that the compiler fills in. This cost a session:
+the documented example table above was read as saying the flag was needed, the profile was edited to
+add it, and the refusal was then mistaken for "a profile cannot enable ingress at all". It can — it just
+must not say so.
+
+---
+
+## Serving a page for the browser, and the upstream gap
+
+A local web development loop needs a listening HTTP server. Inside a box there is no way for a **leaf**
+to be one, and this is a known upstream limitation rather than a profile setting:
+
+- **[strands-agents/box#285 — Let a workload listen on a loopback TCP port](https://github.com/strands-agents/box/issues/285)**
+  (open, 2026-11-03). It names the same tools this repository hit: `next dev`, `vite`, `wrangler dev`,
+  Playwright's `webServer`, and *"a `python3 -m http.server` the agent starts to check its own work"*.
+  Its own summary of the cause is the one measured above: the fixed action vocabulary has no bind
+  action, `Network::Localhost.listen` is populated only from `[[agent.ingress]]`, and the Linux
+  namespace backend *"refuses a non-empty list: it has no lowering for an inbound bind"*.
+  It also rules out the shortcut: `contain_egress = false` removes outbound restrictions only.
+- **[strands-agents/box#668 — Add a listening mode to profile workloads](https://github.com/strands-agents/box/issues/668)**
+  is the profile-side half of the same request.
+
+So a box cannot start a dev server for the browser to inspect. The shapes that work today:
+
+| Shape | Works | What it cannot test |
+| --- | --- | --- |
+| **Host-side server**, browser fetches `http://127.0.0.1:<port>/` | measured after native egress: `ERR_CONNECTION_REFUSED` dials, `OK 200` loads | nothing about the box; the server is yours |
+| **`data:` URL** | yes | the HTTP layer entirely — no status codes, no headers |
+| **`page.route()` + `route.fulfill({ body })`** | yes, no real request is made | same as `data:` |
+
+The host-side server is the supported answer for a genuine HTTP round trip. It needs the browser to
+have native egress (the section below), because a contained browser has no resolver and no direct IP.
+Run it in a normal terminal, not inside the box:
+
+```sh
+python3 -m http.server 8765        # or your own dev server
+```
+
+then `browser_navigate http://127.0.0.1:8765/`.
+
+**Two things about `[[agent.ingress]]` as a substitute, one measured and one not.** Measured: an ingress
+is relayed to the **agent**, and a leaf's `connect` list is the gateway's port rather than arbitrary
+loopback — so an MCP server or tool cannot be the listener. **Unmeasured:** whether the browser, running
+with native egress, can then reach the agent's relay through the ingress's `listen` port. If it can, an
+agent-hosted dev server becomes reachable without any leaf bind. That is the one test worth running
+before ruling it out, and it is a one-line `curl` on the host plus a `browser_navigate` — not a
+reasoning exercise.
+
 So a server that insists on `--port` cannot be used in a box. A server that speaks stdio, which is what
 Box declares a local server as, needs no port and is the shape this profile supports.
 

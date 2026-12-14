@@ -1465,3 +1465,43 @@ Two parser traps found while checking it, both of which reported a correct file 
   `gpg.ssh.allowedsignersfile` are one key — a case-sensitive lookup found `undefined`.
 
 ---
+
+
+## 46. A profile enables ingress by declaring a row, and refuses the flag that looks like the switch
+
+`[[agent.ingress]]` is the only way an agent serves a port, and a profile CAN declare it. What a profile
+must not do is turn it on:
+
+```toml
+[[agent.ingress]]          # right: the row is the switch
+listen        = "127.0.0.1:3131"
+workload_port = 3123
+```
+
+```toml
+[experimental-features]
+ingress = true             # WRONG: refused, and the refusal reads like the feature is unavailable
+```
+
+Measured on box 0.4.1:
+
+```
+`[experimental-features]` holds the unknown key `ingress`;
+`[experimental-features]` holds `native-filesystem-policy`, `when`
+```
+
+The compiler sets `experimental-features.ingress = true` itself when a profile declares any ingress row
+(`crates/cli/profile/src/compile.rs`), and `check_experimental_features`
+(`crates/cli/profile/src/lang.rs`) permits only `native-filesystem-policy` in a profile's table. The
+`ingress` field lives in the **box record** (`crates/box/src/record/config/mod.rs`), which is what the
+compiler writes, not what the operator writes.
+
+**Why this is a trap and not a detail.** The refusal names the key it does not accept, so the natural
+reading is "a profile cannot enable ingress at all" - which is false, and it is what this repository
+briefly recorded before the schema was read. Any future "the docs say ingress, but Box refuses it"
+needs `fullbox.toml` checked before the conclusion: the row goes in `[[agent.ingress]]`, the flag never
+does.
+
+**A leaf still cannot listen.** Nothing here changes that: Box's own test is named
+*"`[[agent.ingress]]` reaches the agent and no tool"*, and a leaf's `Network::Localhost.listen` is empty
+however many rows the profile declares. An MCP server or tool cannot be the listener; only the agent can.
