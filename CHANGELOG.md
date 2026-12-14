@@ -29,6 +29,10 @@ One line per change, and the issue number when one exists.
   identity, the SSH key and `gh` unusable in a box.
 - The check suite strips `node_modules/.bin` from the PATH it hands Box, so `npm run check:host` and a
   plain `node` run agree.
+- A note that a profile enables `[[agent.ingress]]` by declaring the row, and is refused if it also sets
+  `[experimental-features] ingress`, so the refusal is not read as "the feature is unavailable".
+- Serving a page for the browser is documented as an upstream gap ([strands-agents/box#285]), with the
+  host-side server as the shape that works today.
 - Loopback is documented for what it is: the agent's own connections, not a listening server. A local MCP
   server cannot bind a port at all, and `[[agent.ingress]]` is the supported way to serve on one.
 - `loopback_request_range`, because a loopback client is refused at `http:request` after `net:connect` is
@@ -68,3 +72,4 @@ One line per change, and the issue number when one exists.
 - A boxed commit is authored by the agent identity from the agent tree's gitconfig, not by the operator's `~/.gitconfig`.
 
 [#1]: https://github.com/sven1103-agent/pi-box-profile/issues/1
+[strands-agents/box#285]: https://github.com/strands-agents/box/issues/285
