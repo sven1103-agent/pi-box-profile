@@ -7,6 +7,9 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- `@box/npm` and `@box/npx` packs, so `npm` and `npx` run in the box shell; without them the shell denies the
+  npm program with `No permit policy matched this request`.
+
 - The profile: `@box/pi` under Strands Box, the host's credential surfaces closed through
   `[filesystem] deny`, and pi's provider, model and tool settings carried past the pack's filter.
 - A keychain secret source, so provider keys stay on the host and the box holds a placeholder.
