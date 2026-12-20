@@ -151,7 +151,7 @@ node checks/prepare.mjs # stage the profile into /tmp for the checks that need B
 npm run check:host      # host and exec: needs box, pi and a keychain
 ```
 
-93 checks: 43 static, 15 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
+94 checks: 43 static, 16 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
 pass and prints its reason. [`docs/TESTING.md`](docs/TESTING.md) says what each kind answers.
 
 The suite cannot see whether `git` runs, whether `gh` is admitted, or whether GitHub accepts the token. The
