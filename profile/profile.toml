@@ -49,12 +49,14 @@ policies = ["policy.dw"]
 #
 # A server started with `--port` CANNOT BIND in its own sandbox, whatever this profile says. Measured
 # on box 0.4.1: `net.createServer().listen(3165, "127.0.0.1")` inside a local MCP server's sandbox
-# returns `EPERM`, and no profile key grants a bind. Neither `[mcp.<name>].network.contain_egress =
-# false` nor `[agent.ingress]` changes it - the first renders outbound-only reach, and the second
-# grants the bind to the BOX's own listener, not to the server. docs/MCP-SERVERS.md records it.
+# returns `EPERM`, and no profile key grants a bind to a tool or MCP server. Neither
+# `[mcp.<name>].network.contain_egress = false` nor `[agent.ingress]` changes that: the first renders
+# outbound-only reach, and the second fills `listen` for the AGENT only. docs/MCP-SERVERS.md records
+# it.
 #
-# The loopback permit in policy.dw is therefore about the AGENT's own connections, and the supported
-# way to serve on a port is the reverse direction: the agent listens, and Box relays to it.
+# The AGENT's own shell is the exception. The `[[agent.ingress]]` rows at the end of this file give it
+# ports it can bind. The loopback permit in policy.dw covers the agent's own connections, including
+# the dev server it starts on one of those ports.
 [options]
 pi.import-mcp = true
 
@@ -562,3 +564,36 @@ contain_egress = false
 # Appended by bin/render.mjs from projection/routes.toml: one [egress.<provider>] per
 # provider the projection carries, each with its own keychain item. Nothing here reaches a
 # host without a route.
+
+# --- DEV SERVER PORTS: THE AGENT'S OWN SERVER -------------------------------------------
+#
+# A program in a box cannot listen on a network port, even on 127.0.0.1. The exception is the
+# agent's own server, on a port the profile names here. `listen` is the port Box binds on the
+# host, outside the sandbox. `workload_port` is the port the agent binds inside the box. Both
+# are literal numbers, a profile has at most five rows, and on macOS a `listen` port may not
+# equal any `workload_port`.
+#
+# Measured on box 0.4.1: with a row present, a Node HTTP server inside the box bound the
+# workload port and the host fetched the page through the relay. Without a row the bind failed
+# with EPERM and Box recorded no denial. A second concurrent run of this profile on the same
+# port fails with error[B0704] ("already has a listener"). It does not route your browser into
+# another session's app.
+#
+# The workload ports sit inside the loopback band policy.dw permits (3100-3199, net:connect and
+# http:request), so the agent's own browser can load http://127.0.0.1:<port>. A port outside
+# that band binds, but the agent's own tools cannot reach it.
+#
+# A port is claimed by binding it. Start the dev server on 3140, or on 3141 if that fails with
+# EADDRINUSE. Nothing is reserved in advance, so a session that runs no server holds no port.
+# docs/REFERENCE.md and docs/MCP-SERVERS.md carry the how-to.
+[[agent.ingress]]
+listen        = "127.0.0.1:47990"
+workload_port = 3140
+
+[[agent.ingress]]
+listen        = "127.0.0.1:47991"
+workload_port = 3141
+
+[[agent.ingress]]
+listen        = "127.0.0.1:47992"
+workload_port = 3142
