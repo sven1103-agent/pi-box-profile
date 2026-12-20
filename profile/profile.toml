@@ -187,8 +187,22 @@ deny_write = [
 #   error: cannot run ssh-keygen: No such file or directory
 #
 # read_file rather than read on /usr/bin: the grant is one program, not the whole folder.
+# --- GIT WORKTREES: THE PARENT REPOSITORY'S GIT DIRECTORY ---------------------------------
+#
+# A linked worktree's `.git` is a FILE naming `<parent>/.git/worktrees/<name>` (and the common
+# object store beside it). That metadata lies outside the session's project grant, which is only
+# the worktree folder, so git cannot resolve it:
+#
+#   fatal: gitfile does not point to a valid repository: .../worktrees/<name>/.git
+#
+# One parent `.git` directory per repository whose worktrees sessions run in belongs in
+# ~/.config/pi-box-profile/git-dirs (one absolute or ~/... path per line, # comments), and
+# bin/render.mjs folds that list into the read and write grants below. Read is enough for
+# status/log; write is needed for commit from the worktree, because git writes the index, HEAD,
+# refs and objects into that directory. docs/GIT-AND-GITHUB.md explains it.
 [tool.git.filesystem]
-read = ["@@SIGNING_DIR@@"]
+read = [@@GIT_READ_PATHS@@]
+@@GIT_WRITE_LINE@@
 read_file = [
   { path = "/usr/bin/ssh-keygen", when = "macos" },
 ]

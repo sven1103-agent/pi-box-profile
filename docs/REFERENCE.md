@@ -44,7 +44,7 @@ placeholder Box provisions across the whole box, and the gateway then receives a
 | `[options]` | `pi.import-mcp = true` — without it the pack starts pi with no MCP servers and reports nothing |
 | `[profile]`, `[project]` | the name, and `access = "write"` for the project |
 | `[filesystem]` | `deny` and `deny_write` — see below |
-| `[tool.git.filesystem]` | `read` on the signing directory, `read_file` on `/usr/bin/ssh-keygen` |
+| `[tool.git.filesystem]` | `read` on the signing directory, `read_file` on `/usr/bin/ssh-keygen`; plus `read` and `write` on every parent `.git` listed in `~/.config/pi-box-profile/git-dirs`, so git resolves a linked worktree |
 | `[tool.git.env]` | the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables and `GIT_CONFIG_GLOBAL` |
 | `[storage]` | three directories: `agent` (the pack's), `tmp`, `pi` (ours) |
 | `[[storage.files]]` | seven rows: agent files, settings with a `keep` list, `mcp.json`, the two projection files, `gitconfig` |
@@ -146,13 +146,13 @@ to serve on a port — the agent listens and the box relays in. See [MCP servers
 | Kind | Count | Needs |
 | --- | --- | --- |
 | `static` | 42 | nothing |
-| `render` | 13 | node |
+| `render` | 15 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-90 in total.
+92 in total.
 
 ## npm scripts
 
