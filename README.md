@@ -134,6 +134,7 @@ and names it. Anything that launches Box for you passes the profile by name in t
 | why the profile is shaped this way | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | git, signing, `gh`, push and worktrees inside a box | [docs/GIT-AND-GITHUB.md](docs/GIT-AND-GITHUB.md) |
 | MCP servers, ports and the browser they launch | [docs/MCP-SERVERS.md](docs/MCP-SERVERS.md) |
+| web search in the box, and where the Brave key lives | [docs/WEB-SEARCH.md](docs/WEB-SEARCH.md) |
 | run the checks, or the self-test in a real box | [docs/TESTING.md](docs/TESTING.md) |
 | set up the agent tree, identity and signing key | [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) |
 | a limit that cost a debugging session | [docs/TRAPS.md](docs/TRAPS.md) |
@@ -151,7 +152,7 @@ node checks/prepare.mjs # stage the profile into /tmp for the checks that need B
 npm run check:host      # host and exec: needs box, pi and a keychain
 ```
 
-94 checks: 43 static, 16 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
+95 checks: 43 static, 17 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
 pass and prints its reason. [`docs/TESTING.md`](docs/TESTING.md) says what each kind answers.
 
 The suite cannot see whether `git` runs, whether `gh` is admitted, or whether GitHub accepts the token. The

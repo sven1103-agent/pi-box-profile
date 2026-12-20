@@ -47,11 +47,11 @@ placeholder Box provisions across the whole box, and the gateway then receives a
 | `[tool.git.filesystem]` | `read` on the signing directory, `read_file` on `/usr/bin/ssh-keygen`; plus `read` and `write` on every parent `.git` listed in `~/.config/pi-box-profile/git-dirs`, so git resolves and commits in a linked worktree |
 | `[tool.git.env]` | the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables and `GIT_CONFIG_GLOBAL` |
 | `[storage]` | three directories: `agent` (the pack's), `tmp`, `pi` (ours) |
-| `[[storage.files]]` | seven rows: agent files, settings with a `keep` list, `mcp.json`, the two projection files, `gitconfig` |
+| `[[storage.files]]` | eight rows: agent files, settings with a `keep` list, `mcp.json`, the two projection files, `gitconfig`, and the box's `extensions/brave-search.ts` |
 | `[agent.env]` | `PI_CODING_AGENT_DIR = ${{ storage.pi }}` |
 | `[agent.filesystem]` | `read_file` on node's OpenSSL configuration, two Homebrew layouts, macOS only |
 | `[mcp.playwright.filesystem]` | `read` on `/Applications/Google Chrome.app`, macOS only |
-| `[egress.*]` | appended by the renderer from [`projection/routes.toml`](../projection/routes.toml) |
+| `[egress.*]` | appended by the renderer from [`projection/routes.toml`](../projection/routes.toml); plus `[egress.brave]`, a keychain-backed route for `api.search.brave.com` (`X-Subscription-Token`, placeholder `BRAVE_SEARCH_TOKEN`) |
 
 ## Closed to every process in the box
 
@@ -146,13 +146,13 @@ to serve on a port — the agent listens and the box relays in. See [MCP servers
 | Kind | Count | Needs |
 | --- | --- | --- |
 | `static` | 43 | nothing |
-| `render` | 16 | node |
+| `render` | 17 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-94 in total.
+95 in total.
 
 ## npm scripts
 
