@@ -687,3 +687,30 @@ esac
 ];
 
 checks.push(...selftestChecks);
+
+
+checks.push(
+  {
+    id: "packs-include-npm-and-npx",
+    title: "@box/npm and @box/npx are packs, so `npm` and `npx` are granted in the box shell",
+    why:
+      "Without these packs the npm program on PATH is not a declared tool, and the Strands shell refuses it: " +
+      "`strands-shell: npm: effect denied: policy denied this operation on .../npm-cli.js [default-deny]: " +
+      "No permit policy matched this request` — measured on box 0.4.1, where `node` worked (through " +
+      "@box/pi's include of @box/node) and `npm` did not. A boxed agent then cannot run npm run build or " +
+      "verify, and it reads as npm not being installed.",
+    kind: "static",
+    run({ root }) {
+      const text = readFileSync(join(root, "profile", "profile.toml"), "utf8");
+      const line = /^packs\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1] ?? "";
+      const missing = ["@box/npm", "@box/npx"].filter((pack) => !line.includes(JSON.stringify(pack)));
+      if (missing.length > 0) {
+        throw new Error(
+          "packs names no " + missing.join(", ") + ". In a box, `npm`/`npx` without their pack is denied by the " +
+            "shell policy with `No permit policy matched this request`.",
+        );
+      }
+      return "npm and npx packs present in packs";
+    },
+  },
+);

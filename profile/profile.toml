@@ -27,7 +27,15 @@ plugins  = ["keychain"]
 # nor a warning.
 #
 # It extends @box/git, so it adds no second git table and no second set of grants.
-packs    = ["@box/pi", "@box/git", "@box/gh"]
+# @box/npm and @box/npx are what let a boxed session run `npm run build`, `npm run verify` and `npx`.
+# Without them the npm program on PATH is not a declared tool, and the Strands shell refuses it:
+#
+#   strands-shell: npm: effect denied: policy denied this operation on
+#   '/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js' [default-deny]: No permit policy matched this request.
+#
+# Measured on box 0.4.1 with this profile's other packs: `node` works (it comes in through @box/pi's
+# include of @box/node) while `npm` and `npx` are denied until these two packs are named.
+packs    = ["@box/pi", "@box/git", "@box/gh", "@box/npm", "@box/npx"]
 policies = ["policy.dw"]
 @@MODEL_LINE@@
 
