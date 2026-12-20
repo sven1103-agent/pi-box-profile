@@ -126,7 +126,7 @@ the token's scopes together. See [`TESTING.md`](TESTING.md).
 | an entry in `[tool.git.env]` | what a commit carries, not what `git config` reports — they are different answers |
 | `GH_TOKEN` into `[agent.env]` | **do not**: a literal replaces the placeholder Box provisions, and the gateway receives a string instead of a token |
 
-## Linked worktrees: read the parent repository's git directory
+## Linked worktrees: grant the parent repository's git directory
 
 A linked worktree keeps its metadata in the **parent** repository. Inside the worktree, `.git` is a *file*:
 
@@ -136,18 +136,27 @@ gitdir: ../pi-central-main/.git/worktrees/pi-central-270-context-over-100
 
 Git follows that to the parent's `.git`, which lies outside the session's project grant (the worktree
 folder), so it fails with `fatal: gitfile does not point to a valid repository`. One parent `.git` per
-repository whose worktrees you use goes in a file you own, kept across installs:
+repository whose worktrees you open sessions in goes in a file you own, kept across installs:
 
 ```sh
 # ~/.config/pi-box-profile/git-dirs
 ~/git/pi-central/pi-central-main/.git
 ```
 
-`bin/render.mjs` folds it into `[tool.git.filesystem]` as **read only**. Read is enough for `git rev-parse`,
-`status`, `log` and `diff` in a worktree. Write is deliberately not granted: Box refuses a narrower write
-grant inside the project's write grant (`error[B0102]: … lies inside … granted by write. The union is the
-wider grant`), so a write entry would stop every session started in the main repository or above it.
-Staging and committing therefore happen in the main repository, not inside the worktree session. A listed
-path that does not exist is refused at render time; `node bin/render.mjs --git-dir <path>` adds one for a
-single render.
+`bin/render.mjs` folds it into `[tool.git.filesystem]` as **read and write**: read for `git rev-parse`,
+`status`, `log` and `diff`, write for `git add` and `commit` from the worktree. A listed path that does not
+exist is refused at render time; `node bin/render.mjs --git-dir <path>` adds one for a single render.
 
+**What the write grant costs, measured.** Box appends the session's project (cwd) as a write grant to every
+tool and refuses a narrower write grant inside it:
+
+```
+error[B0102]: …/pi-central-main/.git lies inside …/pi-central-main, granted by `write`.
+The union is the wider grant, so the narrower one enforces nothing it appears to
+```
+
+So while a repository's `.git` is listed in `git-dirs`, a session **started in that repository itself or in a
+folder above it** is refused at launch; a session started in a worktree (a sibling folder) is fine. Two ways
+around it: list only repositories whose worktrees you open sessions in, or use a clone for agent checkouts —
+`git clone --shared <main> <dir>` has its own `.git` inside the folder, so the project grant covers it and no
+`git-dirs` entry is needed.
