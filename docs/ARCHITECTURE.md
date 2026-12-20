@@ -23,7 +23,7 @@ so the agent, its shell, its git tool and any MCP server it starts are each conf
 
 ## A credential passes through four hands and rests in none of them
 
-> The figure on the credential path is in the [README](../README.md#what-a-profile-is-and-what-this-one-decides),
+> The figure on the credential path is in the [README](../README.md#what-the-profile-decides),
 > kept in one place so the two copies cannot disagree.
 
 Inside the box, `LITELLM_API_KEY` holds a stand-in. A request built from that stand-in is completed by Box
