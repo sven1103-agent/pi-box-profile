@@ -7,6 +7,10 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- A parent repository's `.git` listed in `~/.config/pi-box-profile/git-dirs` is granted to the git tool for
+  read and write, so a linked worktree resolves its git metadata instead of failing with `gitfile does not
+  point to a valid repository`.
+
 - The profile: `@box/pi` under Strands Box, the host's credential surfaces closed through
   `[filesystem] deny`, and pi's provider, model and tool settings carried past the pack's filter.
 - A keychain secret source, so provider keys stay on the host and the box holds a placeholder.
