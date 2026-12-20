@@ -47,7 +47,7 @@ profile/profile.toml            bin/render.mjs               ~/.strands/box/prof
 | `@@PROJECTION@@` | `~/.config/pi-box-profile/projection`, or `--projection` |
 | `@@SIGNING_DIR@@`, `@@GIT_CONFIG_FILE@@` | `~/.local/share/pi-box-profile/signing` and its `gitconfig` |
 | `@@GIT_NAME@@`, `@@GIT_EMAIL@@` | the `[user]` section of your agent gitconfig (`~/.agent/gitconfig`) |
-| `@@GIT_READ_PATHS@@` | the signing directory plus every parent `.git` listed in `~/.config/pi-box-profile/git-dirs` (read-only, for worktrees) |
+| `@@GIT_READ_PATHS@@`, `@@GIT_WRITE_LINE@@` | the signing directory, plus every parent `.git` listed in `~/.config/pi-box-profile/git-dirs` (read and write, for worktrees) |
 
 The renderer **refuses instead of guessing**. An unfilled placeholder left in the output is a literal path
 Box accepts and then copies nothing from; a missing agent identity would author commits as nobody; a

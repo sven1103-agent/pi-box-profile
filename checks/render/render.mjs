@@ -655,13 +655,14 @@ export const checks = [
     },
   },
   {
-    id: "render-grants-a-configured-parent-git-directory-for-reading",
-    title: "A parent repository .git listed in git-dirs reaches [tool.git.filesystem] read, and never write",
+    id: "render-grants-a-configured-parent-git-directory-to-git",
+    title: "A parent repository .git listed in git-dirs reaches [tool.git.filesystem] as read AND write",
     why:
       "A linked worktree's .git is a file naming <parent>/.git/worktrees/<name>, outside the session's " +
-      "project grant, so git cannot resolve it. READ only: Box refuses a narrower WRITE grant inside the " +
-      "project's write grant (error B0102, 'the union is the wider grant'), so a write entry would break " +
-      "every session started in the main repository or above it.",
+      "project grant, so git cannot resolve it; staging and committing from the worktree need write in that " +
+      "directory. The cost, measured: Box refuses a narrower write grant inside the project's write grant " +
+      "(error B0102), so while a repository is listed here sessions started in the repository itself or " +
+      "above it are refused - sessions in a worktree are fine.",
     kind: "render",
     run() {
       const scratch = mkdtempSync(join(os.tmpdir(), "pi-box-profile-gitdirs-"));
@@ -675,16 +676,14 @@ export const checks = [
         const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
         const body = tableBody(text, "tool.git.filesystem");
         const read = /^read\s*=\s*\[([^\]]*)\]/m.exec(body)?.[1] ?? "";
+        const write = /^write\s*=\s*\[([^\]]*)\]/m.exec(body)?.[1] ?? "";
         if (!read.includes(JSON.stringify(parentGit))) {
           throw new Error("[tool.git.filesystem] read does not carry " + parentGit + ": " + (read || "(none)"));
         }
-        if (/^write\s*=/m.test(body)) {
-          throw new Error(
-            "[tool.git.filesystem] carries a write grant. Box refuses a narrower write grant inside the " +
-              "project's write grant (B0102), so sessions started in the parent repository would not start.",
-          );
+        if (!write.includes(JSON.stringify(parentGit))) {
+          throw new Error("[tool.git.filesystem] write does not carry " + parentGit + ": " + (write || "(none)"));
         }
-        return "parent .git granted for reading: " + parentGit;
+        return "parent .git granted for read and write: " + parentGit;
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }

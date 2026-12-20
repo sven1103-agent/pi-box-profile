@@ -195,7 +195,7 @@ deny_write = [
 #   error: cannot run ssh-keygen: No such file or directory
 #
 # read_file rather than read on /usr/bin: the grant is one program, not the whole folder.
-# --- GIT WORKTREES: READ THE PARENT REPOSITORY'S GIT DIRECTORY ----------------------------
+# --- GIT WORKTREES: THE PARENT REPOSITORY'S GIT DIRECTORY ---------------------------------
 #
 # A linked worktree's `.git` is a FILE naming `<parent>/.git/worktrees/<name>`; that metadata lives
 # outside the session's project grant (the worktree folder), so git cannot resolve it:
@@ -204,13 +204,18 @@ deny_write = [
 #
 # One parent `.git` per repository whose worktrees sessions run in goes in
 # ~/.config/pi-box-profile/git-dirs (absolute or ~/... path per line, # comments), and bin/render.mjs
-# folds that list into the READ grant below. READ ONLY, and that is measured: Box refuses a narrower
-# WRITE grant inside the project's write grant (error B0102, "the union is the wider grant"), so a
-# write entry here would break every session started in the main repo or above it. With read, git
-# rev-parse/status/log/diff work from a worktree; staging and committing need write and are done from
-# the main repository. docs/GIT-AND-GITHUB.md explains it.
+# folds that list into the read and write grants below. Write is needed to stage and commit from a
+# worktree.
+#
+# THE COST OF THE WRITE GRANT, MEASURED: Box appends the session's project (cwd) as a write grant to
+# every tool and REFUSES a narrower write grant inside it (error B0102, "the union is the wider
+# grant"). So while git-dirs lists a repository's `.git`, a session started in that repository itself
+# or in a folder above it is refused at launch; sessions started in a worktree are fine. Use a clone
+# (`git clone --shared`) instead of a worktree if you need both, or list only repositories whose
+# worktrees you open sessions in. docs/GIT-AND-GITHUB.md explains it.
 [tool.git.filesystem]
 read = [@@GIT_READ_PATHS@@]
+@@GIT_WRITE_LINE@@
 read_file = [
   { path = "/usr/bin/ssh-keygen", when = "macos" },
 ]

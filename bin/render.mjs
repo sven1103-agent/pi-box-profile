@@ -244,11 +244,11 @@ export function signingDir(env = process.env) {
  * is only the worktree folder - and a profile cannot move the workspace, so git fails with "gitfile does
  * not point to a valid repository" until the parent's `.git` is granted.
  *
- * READ ONLY, measured: Box accepts a read grant that lies inside the project's write grant, but REFUSES a
- * narrower write grant inside it (error B0102, "the union is the wider grant"), so a write entry here
- * would break every session started in the main repository or above it. A read grant gives a worktree
- * `git rev-parse`, `status`, `log` and `diff`; staging and committing need write and happen in the main
- * repository.
+ * Read AND write: staging and committing from a worktree need write in the parent's .git. The cost,
+ * measured: Box REFUSES a narrower write grant that lies inside the project's write grant (error B0102,
+ * "the union is the wider grant"), so while a repository's `.git` is listed here a session started in
+ * that repository itself or in a folder above it is refused at launch; a session started in a worktree
+ * is fine. List only repositories whose worktrees you open sessions in, or use a clone instead.
  *
  * The list is a file rather than a hard-coded path because it is the OPERATOR'S machine that has the
  * repositories, and it must survive a re-install:
@@ -341,6 +341,12 @@ export function renderProfile(options = {}) {
     .replaceAll(
       "@@GIT_READ_PATHS@@",
       [signingDir(options.env), ...gitDirs].map((path) => JSON.stringify(path)).join(", "),
+    )
+    .replaceAll(
+      "@@GIT_WRITE_LINE@@",
+      gitDirs.length === 0
+        ? "# No parent repository is configured for worktrees; add paths to ~/.config/pi-box-profile/git-dirs."
+        : "write = [" + gitDirs.map((path) => JSON.stringify(path)).join(", ") + "]",
     )
     .replaceAll("@@GIT_CONFIG_FILE@@", identityValue(gitConfigPath(options.env), "git config file"))
     .replaceAll("@@PROJECTION@@", dir);
