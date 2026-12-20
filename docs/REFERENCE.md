@@ -40,7 +40,7 @@ placeholder Box provisions across the whole box, and the gateway then receives a
 
 | Table | What it carries here |
 | --- | --- |
-| top-level `plugins`, `packs`, `policies`, `agent-args` | one plugin, five packs (`@box/pi`, `@box/git`, `@box/gh`, `@box/npm`, `@box/npx`), one policy file, the model flag. All must precede the first table |
+| top-level `plugins`, `packs`, `policies`, `agent-args` | one plugin, five packs (`@box/pi`, `@box/git`, `@box/gh`, `@box/npm`, `@box/npx`), one policy file, the model flag and the appended box-notes system prompt. All must precede the first table |
 | `[options]` | `pi.import-mcp = true` — without it the pack starts pi with no MCP servers and reports nothing |
 | `[profile]`, `[project]` | the name, and `access = "write"` for the project |
 | `[filesystem]` | `deny` and `deny_write` — see below |
@@ -146,13 +146,13 @@ to serve on a port — the agent listens and the box relays in. See [MCP servers
 | Kind | Count | Needs |
 | --- | --- | --- |
 | `static` | 43 | nothing |
-| `render` | 15 | node |
+| `render` | 16 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-93 in total.
+94 in total.
 
 ## npm scripts
 

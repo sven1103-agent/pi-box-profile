@@ -160,3 +160,16 @@ folder above it** is refused at launch; a session started in a worktree (a sibli
 around it: list only repositories whose worktrees you open sessions in, or use a clone for agent checkouts —
 `git clone --shared <main> <dir>` has its own `.git` inside the folder, so the project grant covers it and no
 `git-dirs` entry is needed.
+
+## Tools are shell tools, not programs on PATH
+
+`node`, `npm`, `npx`, `git` and `gh` are resolved by name by the Strands shell from the profile's tool tables.
+`command -v gh` prints nothing — and an agent that checks PATH that way reports the GH CLI as not installed.
+Run the program instead: `gh --version`.
+
+Use `gh` for GitHub API calls. A plain `curl` or node request to `api.github.com` answers
+`403 blocked by egress control`: the `github-api` route substitutes the real token for the placeholder that
+`gh` sends, and a request without it is refused. `github.com` itself is open over HTTPS; SSH to GitHub is
+denied by design. The same paragraph is appended to pi's system prompt through `agent-args` so a boxed agent
+is told once.
+

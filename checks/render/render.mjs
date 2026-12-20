@@ -323,8 +323,11 @@ export const checks = [
       }
 
       const without = renderProfile({ home, model: undefined, identity: SHAPE_ONLY_IDENTITY });
-      if (/^agent-args\s*=/m.test(without)) {
-        throw new Error("--no-model still renders an agent-args line, so the escape hatch does nothing");
+      if (/^agent-args\s*=\s*\[[^\]]*"--model"/m.test(without)) {
+        throw new Error("--no-model still passes --model, so the escape hatch does nothing");
+      }
+      if (!/^agent-args\s*=\s*\[[^\]]*"--append-system-prompt"/m.test(without)) {
+        throw new Error("--no-model dropped the box notes prompt; only the --model argument is optional");
       }
       return "model defaulted to " + DEFAULT_MODEL + "; --no-model removes the line";
     },
@@ -715,6 +718,26 @@ export const checks = [
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    id: "render-tells-the-agent-its-tools-are-shell-tools",
+    title: "agent-args appends a system note that node/gh/git are shell tools, and that gh reaches the GitHub API",
+    why:
+      "Measured from a real boxed session: an agent ran `command -v gh` (nothing on PATH) and reported the " +
+      "GH CLI as not installed, and read the gateway's `403 blocked by egress control` on a plain request to " +
+      "api.github.com as the host being unreachable - while `gh` itself works (it sends the placeholder the " +
+      "route substitutes). The note tells pi once, in the system prompt, instead of failing per session.",
+    kind: "render",
+    run() {
+      const text = renderProfile({ home: process.env.HOME, identity: SHAPE_ONLY_IDENTITY });
+      const line = /^agent-args\s*=\s*\[(.*)\]/m.exec(text)?.[1] ?? "";
+      for (const needle of ["--append-system-prompt", "shell tools", "command -v", "api.github.com"]) {
+        if (!line.includes(needle)) {
+          throw new Error("agent-args carries no box notes (" + needle + " missing): " + (line || "(none)"));
+        }
+      }
+      return "box notes appended to the system prompt via agent-args";
     },
   },
 ];

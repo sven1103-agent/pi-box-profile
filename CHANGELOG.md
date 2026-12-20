@@ -7,6 +7,10 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- A box-notes system prompt on `agent-args`, saying that node/npm/git/gh are shell tools resolved by name
+  (not on PATH), and that GitHub API calls go through `gh` — a plain request to api.github.com is refused by
+  the egress gateway.
+
 - A parent repository's `.git` listed in `~/.config/pi-box-profile/git-dirs` is granted to the git tool for
   reading and writing, so a linked worktree can resolve, stage and commit; sessions started in the parent
   repository itself are refused while it is listed, because Box refuses a narrower write grant inside the

@@ -26,7 +26,7 @@
  *
  *   node bin/render.mjs                     render to stdout
  *   node bin/render.mjs --model P/M         name the model line explicitly
- *   node bin/render.mjs --no-model          render without an agent-args line
+ *   node bin/render.mjs --no-model          render without a --model argument
  *   node bin/render.mjs --name other        a different [profile] name
  *   node bin/render.mjs --projection DIR    a different projection directory
  */
@@ -50,22 +50,43 @@ export function projectionDir(home = homedir()) {
 }
 
 /**
- * The `agent-args` line, or an empty string.
+ * What a boxed pi is told about the tools it has, appended to its system prompt.
  *
- * `agent-args` APPENDS to the args the pack compiled, and `box run <profile> -- ...` appends
- * after that too, so a model named here is a default the operator can still override on the
- * command line. Naming no model is legitimate - pi then takes the first in models.json - and
- * is why `--no-model` exists rather than being unreachable.
+ * Two false negatives an agent produced in real sessions, both measured on box 0.4.1 with this
+ * profile: it ran `command -v gh` (and `command -v node`) and reported the tool as not installed,
+ * because the shell resolves these programs by name from the profile's tool tables and they are NOT
+ * on PATH; and it concluded that api.github.com is unreachable because a plain curl/node request
+ * answered `403 blocked by egress control`, while `gh` itself succeeds (the route substitutes the
+ * credential for the placeholder `gh` sends).
+ */
+export const BOX_NOTES =
+  "Box session notes: node, npm, npx, git, gh and pi are shell tools the Strands shell resolves by " +
+  "name from the profile's tool tables - run them directly (`gh --version`). `command -v <name>` finds " +
+  "nothing because they are not on PATH. Use `gh` for GitHub API calls: a request to api.github.com " +
+  "from plain curl or node is refused with `403 blocked by egress control`, because the route replaces " +
+  "the credential placeholder that `gh` sends. SSH to github.com is denied by design; git works over HTTPS.";
+
+/**
+ * The `agent-args` line.
+ *
+ * `agent-args` APPENDS to the args the pack compiled, and `box run <profile> -- ...` appends after
+ * that too, so a model named here is a default the operator can still override on the command line.
+ * Naming no model is legitimate - pi then takes the first in models.json - and is why `--no-model`
+ * exists rather than being unreachable; the notes argument is always there.
  */
 function modelLine(model) {
-  if (model === undefined) return "";
-  if (!/^[A-Za-z0-9._-]+\/[^"\n]+$/.test(model)) {
+  if (model !== undefined && !/^[A-Za-z0-9._-]+\/[^"\n]+$/.test(model)) {
     throw new Error(
       "refusing a model " + JSON.stringify(model) + ': name it as "provider/model", because it ' +
         "becomes a quoted TOML string in agent-args",
     );
   }
-  return "agent-args = [\"--model\", " + JSON.stringify(model) + "]";
+  const args = [
+    ...(model === undefined ? [] : ["--model", model]),
+    "--append-system-prompt",
+    BOX_NOTES,
+  ];
+  return "agent-args = [" + args.map((arg) => JSON.stringify(arg)).join(", ") + "]";
 }
 
 /**
