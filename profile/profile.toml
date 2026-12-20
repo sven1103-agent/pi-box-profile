@@ -349,6 +349,16 @@ target = "pi/mcp.json"
 optional = true
 sync = true
 
+# The box's own web-search extension (profile/extensions/brave-search.ts, copied to
+# ~/.local/share/pi-box-profile/extensions by bin/install.sh). pi auto-discovers it from
+# $PI_CODING_AGENT_DIR/extensions. It sends the placeholder in X-Subscription-Token and the
+# [egress.brave] route below substitutes the real key, so the token never enters the box.
+# sync = true so an updated extension reaches the box on the next run.
+[[storage.files]]
+source = "${{ home }}/.local/share/pi-box-profile/extensions/brave-search.ts"
+target = "pi/extensions/brave-search.ts"
+sync = true
+
 # --- THE SIGNING KEY, AS A COPY ----------------------------------------------
 #
 # Commits are signed with the AGENT identity's key - the one ~/.agent/gitconfig names as
@@ -590,3 +600,17 @@ contain_egress = false
 # Appended by bin/render.mjs from projection/routes.toml: one [egress.<provider>] per
 # provider the projection carries, each with its own keychain item. Nothing here reaches a
 # host without a route.
+
+# --- WEB SEARCH ------------------------------------------------------------------------------
+#
+# Brave Search with the key on the host: the process gets a placeholder in BRAVE_SEARCH_TOKEN,
+# the box's own pi extension (pi/extensions/brave-search.ts, copied from profile/extensions/)
+# sends it in X-Subscription-Token, and the gateway replaces it with the keychain value.
+# Create the item once:  security add-generic-password -U -a "$USER" -s brave-search -w '<key>' ~/.agent/agent.keychain-db
+[egress.brave]
+destinations = ["api.search.brave.com"]
+
+[egress.brave.secret]
+ref = "keychain://brave-search"
+env = "BRAVE_SEARCH_TOKEN"
+header = "X-Subscription-Token"

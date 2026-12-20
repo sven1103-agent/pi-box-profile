@@ -7,6 +7,9 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- Web search in the box: a `[egress.brave]` route backed by the `brave-search` keychain item, and a small
+  `pi/extensions/brave-search.ts` that sends the placeholder — the Brave key never enters the box.
+
 - A box-notes system prompt on `agent-args`, saying that node/npm/git/gh are shell tools resolved by name
   (not on PATH), and that GitHub API calls go through `gh` — a plain request to api.github.com is refused by
   the egress gateway.

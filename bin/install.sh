@@ -119,6 +119,12 @@ cp "$REPO/plugin/keychain/plugin.toml" "$PLUGIN_DIR/plugin.toml"
 cp "$REPO/projection/models.json" "$PROJECTION_DIR/models.json"
 cp "$REPO/projection/auth.json" "$PROJECTION_DIR/auth.json"
 cp "$REPO/profile/policy.dw" "$PROFILE_DIR/policy.dw"
+
+# The box's web-search extension, copied OUTSIDE ~/.strands/box: Box refuses a storage source inside
+# its own home, and this file is a [[storage.files]] source.
+EXTENSION_DIR="$HOME/.local/share/pi-box-profile/extensions"
+mkdir -p "$EXTENSION_DIR"
+cp "$REPO/profile/extensions/brave-search.ts" "$EXTENSION_DIR/brave-search.ts"
 # The signing copy is a separate step because it reads the agent tree, which this installer otherwise
 # never touches (ADR-0010), and because `--print` must not perform it.
 sh "$REPO/bin/install-signing.sh" | sed 's/^/  /' || die 'could not prepare the signing copy; a boxed commit would fail to sign'

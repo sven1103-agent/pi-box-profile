@@ -741,3 +741,28 @@ export const checks = [
     },
   },
 ];
+checks.push(
+  {
+    id: "render-carries-the-box-web-search-route-and-extension",
+    title: "The rendered profile routes Brave Search with a keychain secret, and copies the search extension in",
+    why:
+      "Measured in a box: with the route, the process gets a placeholder in BRAVE_SEARCH_TOKEN and a request to " +
+      "api.search.brave.com with X-Subscription-Token: <placeholder> answers HTTP 200 — the gateway swaps in the " +
+      "keychain value, so the real key never enters the box. Without the route the request is `403 blocked by " +
+      "egress control`; without the storage row pi inside the box has no search tool at all.",
+    kind: "render",
+    run() {
+      const text = renderProfile({ home: process.env.HOME, identity: SHAPE_ONLY_IDENTITY });
+      const has = (needle, what) => {
+        if (!text.includes(needle)) throw new Error("the rendered profile has no " + what + " (" + needle + ")");
+      };
+      has("[egress.brave]", "Brave Search route");
+      has('destinations = ["api.search.brave.com"]', "api.search.brave.com destination");
+      has('ref = "keychain://brave-search"', "keychain secret ref for Brave");
+      has('env = "BRAVE_SEARCH_TOKEN"', "placeholder env var");
+      has('header = "X-Subscription-Token"', "placeholder header");
+      has('target = "pi/extensions/brave-search.ts"', "storage row for the extension");
+      return "Brave route with keychain secret and the extension row are rendered";
+    },
+  },
+);
