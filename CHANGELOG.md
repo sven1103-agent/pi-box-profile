@@ -7,6 +7,10 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- A parent repository's `.git` listed in `~/.config/pi-box-profile/git-dirs` is granted to the git tool for
+  reading, so a linked worktree resolves its git metadata; write is not granted because Box refuses a narrower
+  write grant inside the project's grant.
+
 - `@box/npm` and `@box/npx` packs, so `npm` and `npx` run in the box shell; without them the shell denies the
   npm program with `No permit policy matched this request`.
 

@@ -125,3 +125,29 @@ the token's scopes together. See [`TESTING.md`](TESTING.md).
 | the signing key | re-run `bin/install.sh`; the copy and the gitconfig both name it |
 | an entry in `[tool.git.env]` | what a commit carries, not what `git config` reports — they are different answers |
 | `GH_TOKEN` into `[agent.env]` | **do not**: a literal replaces the placeholder Box provisions, and the gateway receives a string instead of a token |
+
+## Linked worktrees: read the parent repository's git directory
+
+A linked worktree keeps its metadata in the **parent** repository. Inside the worktree, `.git` is a *file*:
+
+```
+gitdir: ../pi-central-main/.git/worktrees/pi-central-270-context-over-100
+```
+
+Git follows that to the parent's `.git`, which lies outside the session's project grant (the worktree
+folder), so it fails with `fatal: gitfile does not point to a valid repository`. One parent `.git` per
+repository whose worktrees you use goes in a file you own, kept across installs:
+
+```sh
+# ~/.config/pi-box-profile/git-dirs
+~/git/pi-central/pi-central-main/.git
+```
+
+`bin/render.mjs` folds it into `[tool.git.filesystem]` as **read only**. Read is enough for `git rev-parse`,
+`status`, `log` and `diff` in a worktree. Write is deliberately not granted: Box refuses a narrower write
+grant inside the project's write grant (`error[B0102]: … lies inside … granted by write. The union is the
+wider grant`), so a write entry would stop every session started in the main repository or above it.
+Staging and committing therefore happen in the main repository, not inside the worktree session. A listed
+path that does not exist is refused at render time; `node bin/render.mjs --git-dir <path>` adds one for a
+single render.
+

@@ -654,4 +654,68 @@ export const checks = [
       return "both engines' Mach services granted under register and lookup, narrow and Apple-free";
     },
   },
+  {
+    id: "render-grants-a-configured-parent-git-directory-for-reading",
+    title: "A parent repository .git listed in git-dirs reaches [tool.git.filesystem] read, and never write",
+    why:
+      "A linked worktree's .git is a file naming <parent>/.git/worktrees/<name>, outside the session's " +
+      "project grant, so git cannot resolve it. READ only: Box refuses a narrower WRITE grant inside the " +
+      "project's write grant (error B0102, 'the union is the wider grant'), so a write entry would break " +
+      "every session started in the main repository or above it.",
+    kind: "render",
+    run() {
+      const scratch = mkdtempSync(join(os.tmpdir(), "pi-box-profile-gitdirs-"));
+      try {
+        const home = join(scratch, "home");
+        const parentGit = join(scratch, "parent", ".git");
+        mkdirSync(join(home, ".config", "pi-box-profile"), { recursive: true });
+        mkdirSync(parentGit, { recursive: true });
+        writeFileSync(join(home, ".config", "pi-box-profile", "git-dirs"), "# worktrees\n" + parentGit + "\n");
+
+        const text = renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
+        const body = tableBody(text, "tool.git.filesystem");
+        const read = /^read\s*=\s*\[([^\]]*)\]/m.exec(body)?.[1] ?? "";
+        if (!read.includes(JSON.stringify(parentGit))) {
+          throw new Error("[tool.git.filesystem] read does not carry " + parentGit + ": " + (read || "(none)"));
+        }
+        if (/^write\s*=/m.test(body)) {
+          throw new Error(
+            "[tool.git.filesystem] carries a write grant. Box refuses a narrower write grant inside the " +
+              "project's write grant (B0102), so sessions started in the parent repository would not start.",
+          );
+        }
+        return "parent .git granted for reading: " + parentGit;
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    id: "render-refuses-a-git-dir-that-is-not-there",
+    title: "A path in git-dirs that does not exist is refused, not rendered",
+    why:
+      "Box drops a grant whose path is absent when the run starts. A typo in git-dirs would otherwise " +
+      "produce a profile that resolves and a worktree that still cannot find its parent repository.",
+    kind: "render",
+    run() {
+      const scratch = mkdtempSync(join(os.tmpdir(), "pi-box-profile-gitdirs-missing-"));
+      try {
+        const home = join(scratch, "home");
+        mkdirSync(join(home, ".config", "pi-box-profile"), { recursive: true });
+        writeFileSync(join(home, ".config", "pi-box-profile", "git-dirs"), join(scratch, "nowhere", ".git") + "\n");
+        let message = "";
+        try {
+          renderProfile({ home, identity: SHAPE_ONLY_IDENTITY });
+        } catch (error) {
+          message = error.message;
+        }
+        if (!/not an existing directory/.test(message)) {
+          throw new Error("a missing git-dirs entry rendered without a refusal; message was: " + (message || "(none)"));
+        }
+        return "a missing path is refused by name";
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+  },
 ];

@@ -47,6 +47,7 @@ profile/profile.toml            bin/render.mjs               ~/.strands/box/prof
 | `@@PROJECTION@@` | `~/.config/pi-box-profile/projection`, or `--projection` |
 | `@@SIGNING_DIR@@`, `@@GIT_CONFIG_FILE@@` | `~/.local/share/pi-box-profile/signing` and its `gitconfig` |
 | `@@GIT_NAME@@`, `@@GIT_EMAIL@@` | the `[user]` section of your agent gitconfig (`~/.agent/gitconfig`) |
+| `@@GIT_READ_PATHS@@` | the signing directory plus every parent `.git` listed in `~/.config/pi-box-profile/git-dirs` (read-only, for worktrees) |
 
 The renderer **refuses instead of guessing**. An unfilled placeholder left in the output is a literal path
 Box accepts and then copies nothing from; a missing agent identity would author commits as nobody; a
@@ -56,14 +57,14 @@ Render it yourself, or let the installer do it:
 
 ```sh
 node bin/render.mjs                 # print the rendered profile
-node bin/render.mjs --model P/M     # also --no-model, --name N, --projection DIR
+node bin/render.mjs --model P/M     # also --no-model, --name N, --projection DIR, --git-dir DIR
 sh bin/install.sh                   # render, then write ~/.strands/box/profiles/<name>/
 sh bin/install.sh --print           # also --run, --no-verify, --name N
 ```
 
 `bin/install.sh` re-renders and overwrites the installed profile every time; that is how a change here reaches
 your machine. Values that must survive an install belong in an input the renderer reads — for example
-`~/.config/pi-box-profile/projection/` — not in the installed copy.
+`~/.config/pi-box-profile/git-dirs` or `~/.config/pi-box-profile/projection/` — not in the installed copy.
 
 ## What the profile decides
 
@@ -150,7 +151,7 @@ node checks/prepare.mjs # stage the profile into /tmp for the checks that need B
 npm run check:host      # host and exec: needs box, pi and a keychain
 ```
 
-91 checks: 43 static, 13 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
+93 checks: 43 static, 15 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
 pass and prints its reason. [`docs/TESTING.md`](docs/TESTING.md) says what each kind answers.
 
 The suite cannot see whether `git` runs, whether `gh` is admitted, or whether GitHub accepts the token. The
