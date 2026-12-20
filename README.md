@@ -32,9 +32,8 @@ This repository holds four things:
 
 Box reads a profile from `~/.strands/box/profiles/<name>/profile.toml`. That file cannot be committed as is,
 because some of its values belong to your machine: where your signing key and gitconfig live, where the
-provider projection is, your agent's git identity, the model line, and which parent repositories need git
-worktree access. So the repository keeps a **template** with placeholders, and a small script — the
-**renderer** — fills them in on your machine.
+provider projection is, your agent's git identity, and the model line. So the repository keeps a **template**
+with placeholders, and a small script — the **renderer** — fills them in on your machine.
 
 ```
 profile/profile.toml            bin/render.mjs               ~/.strands/box/profiles/pi-box-profile/profile.toml
@@ -48,7 +47,6 @@ profile/profile.toml            bin/render.mjs               ~/.strands/box/prof
 | `@@PROJECTION@@` | `~/.config/pi-box-profile/projection`, or `--projection` |
 | `@@SIGNING_DIR@@`, `@@GIT_CONFIG_FILE@@` | `~/.local/share/pi-box-profile/signing` and its `gitconfig` |
 | `@@GIT_NAME@@`, `@@GIT_EMAIL@@` | the `[user]` section of your agent gitconfig (`~/.agent/gitconfig`) |
-| `@@GIT_READ_PATHS@@`, `@@GIT_WRITE_LINE@@` | `~/.config/pi-box-profile/git-dirs`, the parent repositories of your worktrees |
 
 The renderer **refuses instead of guessing**. An unfilled placeholder left in the output is a literal path
 Box accepts and then copies nothing from; a missing agent identity would author commits as nobody; a
@@ -58,14 +56,14 @@ Render it yourself, or let the installer do it:
 
 ```sh
 node bin/render.mjs                 # print the rendered profile
-node bin/render.mjs --model P/M     # also --no-model, --name N, --projection DIR, --git-dir DIR
+node bin/render.mjs --model P/M     # also --no-model, --name N, --projection DIR
 sh bin/install.sh                   # render, then write ~/.strands/box/profiles/<name>/
 sh bin/install.sh --print           # also --run, --no-verify, --name N
 ```
 
 `bin/install.sh` re-renders and overwrites the installed profile every time; that is how a change here reaches
-your machine. Values that must survive an install belong in an input the renderer reads — for example the
-`git-dirs` file above, or `~/.config/pi-box-profile/projection/` — not in the installed copy.
+your machine. Values that must survive an install belong in an input the renderer reads — for example
+`~/.config/pi-box-profile/projection/` — not in the installed copy.
 
 ## What the profile decides
 
@@ -152,7 +150,7 @@ node checks/prepare.mjs # stage the profile into /tmp for the checks that need B
 npm run check:host      # host and exec: needs box, pi and a keychain
 ```
 
-92 checks: 42 static, 15 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
+90 checks: 42 static, 13 render, 8 bootstrap, 18 host, 5 exec, 4 runner. A skip is counted separately from a
 pass and prints its reason. [`docs/TESTING.md`](docs/TESTING.md) says what each kind answers.
 
 The suite cannot see whether `git` runs, whether `gh` is admitted, or whether GitHub accepts the token. The
