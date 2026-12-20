@@ -236,6 +236,77 @@ export function signingDir(env = process.env) {
   return join(env.HOME ?? "", ".local", "share", "pi-box-profile", "signing");
 }
 
+/**
+ * The parent repositories' git directories the git tool may READ, from a file the operator owns.
+ *
+ * A linked worktree keeps its metadata in the parent repository: `.git` in the worktree is a file saying
+ * `gitdir: ../<parent>/.git/worktrees/<name>`. That path is outside the session's project grant - which
+ * is only the worktree folder - and a profile cannot move the workspace, so git fails with "gitfile does
+ * not point to a valid repository" until the parent's `.git` is granted.
+ *
+ * READ ONLY, measured: Box accepts a read grant that lies inside the project's write grant, but REFUSES a
+ * narrower write grant inside it (error B0102, "the union is the wider grant"), so a write entry here
+ * would break every session started in the main repository or above it. A read grant gives a worktree
+ * `git rev-parse`, `status`, `log` and `diff`; staging and committing need write and happen in the main
+ * repository.
+ *
+ * The list is a file rather than a hard-coded path because it is the OPERATOR'S machine that has the
+ * repositories, and it must survive a re-install:
+ *
+ *   ~/.config/pi-box-profile/git-dirs    one absolute or `~/...` path per line, `#` comments
+ *
+ * A listed path that does not exist is refused rather than rendered: Box DROPS a grant whose path is
+ * absent at start-up, so a typo would produce a profile that resolves and a worktree that still fails.
+ */
+export function gitDirsFile(home = homedir()) {
+  return join(home, ".config", "pi-box-profile", "git-dirs");
+}
+
+export function gitWorktreeDirs(options = {}) {
+  const home = options.home ?? homedir();
+  const file = gitDirsFile(home);
+  const entries = [];
+  let text = "";
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    entries.push({ source: file, value: line });
+  }
+  for (const value of options.gitDirs ?? []) entries.push({ source: "--git-dir", value });
+
+  const dirs = [];
+  for (const { source, value } of entries) {
+    if (!value.startsWith("/") && !value.startsWith("~/")) {
+      throw new Error(
+        "refusing " + JSON.stringify(value) + " from " + source + ": name an absolute path or one starting " +
+          "with ~/, because the entry is a grant in the profile and a relative path would name nothing",
+      );
+    }
+    const path = resolve(value.startsWith("~/") ? join(home, value.slice(2)) : value);
+    identityValue(path, "worktree git directory");
+    let isDir = false;
+    try {
+      isDir = statSync(path).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
+      throw new Error(
+        source + " names " + value + ", which is not an existing directory. Box drops a grant whose path is " +
+          "absent when the run starts, so the profile would resolve and the worktree would still fail - " +
+          "remove the entry or point it at the parent repository's .git directory",
+      );
+    }
+    if (!dirs.includes(path)) dirs.push(path);
+  }
+  return dirs;
+}
+
 export function renderProfile(options = {}) {
   const name = options.name ?? PROFILE_NAME;
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) {
@@ -259,6 +330,7 @@ export function renderProfile(options = {}) {
    * profile the host checks resolve through Box) and `bin/gitconfig.mjs` all render with it.
    */
   const identity = options.identity ?? gitIdentity();
+  const gitDirs = gitWorktreeDirs(options);
 
   const template = readFileSync(join(ROOT, "profile", "profile.toml"), "utf8");
   const rendered = template
@@ -266,7 +338,10 @@ export function renderProfile(options = {}) {
     .replace("@@MODEL_LINE@@", modelLine(model))
     .replaceAll("@@GIT_NAME@@", identityValue(identity.name, "user.name"))
     .replaceAll("@@GIT_EMAIL@@", identityValue(identity.email, "user.email"))
-    .replaceAll("@@SIGNING_DIR@@", identityValue(signingDir(options.env), "signing directory"))
+    .replaceAll(
+      "@@GIT_READ_PATHS@@",
+      [signingDir(options.env), ...gitDirs].map((path) => JSON.stringify(path)).join(", "),
+    )
     .replaceAll("@@GIT_CONFIG_FILE@@", identityValue(gitConfigPath(options.env), "git config file"))
     .replaceAll("@@PROJECTION@@", dir);
 
@@ -293,6 +368,7 @@ function parse(argv) {
     else if (argument === "--model") options.model = argv[++index];
     else if (argument === "--name") options.name = argv[++index];
     else if (argument === "--projection") options.projection = argv[++index];
+    else if (argument === "--git-dir") (options.gitDirs ??= []).push(argv[++index]);
     else if (argument === "--help" || argument === "-h") options.help = true;
     else throw new Error("unknown argument: " + argument);
   }
@@ -326,7 +402,7 @@ if (isProgram()) {
     const options = parse(process.argv.slice(2));
     if (options.help === true) {
       process.stdout.write(
-        "usage: node bin/render.mjs [--model provider/model] [--no-model] [--name N] [--projection DIR]\n",
+        "usage: node bin/render.mjs [--model provider/model] [--no-model] [--name N] [--projection DIR] [--git-dir DIR]…\n",
       );
     } else {
       process.stdout.write(renderProfile(options));
