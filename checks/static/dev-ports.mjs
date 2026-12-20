@@ -1,19 +1,18 @@
 /**
  * The dev-server ports a profile grants, and the loopback band that makes them reachable.
  *
- * A program in a box cannot listen on a network port, even on 127.0.0.1. The one exception is the
- * AGENT's own server, on a port a profile names with `[[agent.ingress]]`: `listen` is the port Box
- * binds on the host, outside the sandbox, and `workload_port` the port the agent binds inside it.
+ * A program in a box cannot listen on a network port, even on 127.0.0.1. The exception is the
+ * AGENT's own server, on a port a profile names with `[[agent.ingress]]`. `listen` is the port Box
+ * binds on the host, outside the sandbox. `workload_port` is the port the agent binds inside the box.
  *
- * Two properties are silent when they break, which is why they are checked here:
+ * Two properties break silently, so they are checked here:
  *
- *   - A `workload_port` OUTSIDE the loopback band `policy.dw` permits binds successfully and is
- *     unreachable from the agent's own browser - the shape that reads as "the server is up and the
- *     page will not load".
+ *   - A `workload_port` outside the loopback band `policy.dw` permits binds successfully and cannot be
+ *     reached from the agent's own browser.
  *   - On macOS a `listen` port equal to any `workload_port` is refused by Box Core at launch.
  *
- * Falsification: change one `workload_port` to 9000 and watch this fail; set a `listen` port equal
- * to a `workload_port` and watch the second check fail.
+ * Falsification: change one `workload_port` to 9000 and watch this fail; set a `listen` port equal to
+ * a `workload_port` and watch the second check fail.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -60,8 +59,8 @@ export const checks = [
     id: "dev-server-workload-ports-lie-in-the-policy-band",
     title: "Every [[agent.ingress]] workload port sits inside the loopback band policy.dw permits",
     why:
-      "A port outside the band binds and is unreachable: the agent's own browser and HTTP client are " +
-      "refused at net:connect or http:request, and the failure names nothing about the port.",
+      "A port outside the band binds, but the agent's own browser and HTTP client cannot reach it: the " +
+      "request is refused at net:connect or http:request, and the message does not name the port.",
     kind: "static",
     run({ root }) {
       const profile = readFileSync(join(root, "profile", "profile.toml"), "utf8");
@@ -86,8 +85,8 @@ export const checks = [
     id: "dev-server-relay-port-is-not-a-workload-port",
     title: "No [[agent.ingress]] listen port equals any workload_port",
     why:
-      "Box Core on macOS refuses a profile where a relay port and a workload port are the same number, " +
-      "so the whole session fails to launch rather than the one server.",
+      "Box Core on macOS refuses a profile where a relay port and a workload port are the same number. " +
+      "The session then fails to launch, not only the one server.",
     kind: "static",
     run({ root }) {
       const profile = readFileSync(join(root, "profile", "profile.toml"), "utf8");
