@@ -125,33 +125,3 @@ the token's scopes together. See [`TESTING.md`](TESTING.md).
 | the signing key | re-run `bin/install.sh`; the copy and the gitconfig both name it |
 | an entry in `[tool.git.env]` | what a commit carries, not what `git config` reports — they are different answers |
 | `GH_TOKEN` into `[agent.env]` | **do not**: a literal replaces the placeholder Box provisions, and the gateway receives a string instead of a token |
-
-## Linked worktrees: grant the parent repository's git directory
-
-A linked worktree keeps its metadata in the **parent** repository. Inside the worktree, `.git` is a *file*:
-
-```
-gitdir: ../pi-central-main/.git/worktrees/pi-central-270-context-over-100
-```
-
-Git follows that to the parent's `.git` — for `commondir`, the object store, the refs — and that path is outside
-the session's project grant, which covers only the worktree folder. The agent then sees:
-
-```
-fatal: gitfile does not point to a valid repository: /Users/you/git/repo/.git
-```
-
-A profile cannot move the workspace (`box run` sets it), so the parent `.git` is granted by the profile. The
-list is a file you own, one parent `.git` per line, kept across every re-install:
-
-```sh
-# ~/.config/pi-box-profile/git-dirs
-~/git/pi-central/pi-central-main/.git
-~/git/data-manager-workspace/data-manager-main/.git
-```
-
-`bin/render.mjs` folds it into `[tool.git.filesystem]` as **read and write**: read for `status` and `log`, write
-for `commit` from the worktree, because git writes the index, `HEAD`, refs and objects into the parent `.git`.
-A listed path that does not exist is refused at render time — Box would otherwise drop the grant silently at
-run start. `node bin/render.mjs --git-dir <path>` adds one entry for a single render without editing the file.
-
