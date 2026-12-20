@@ -50,7 +50,6 @@ placeholder Box provisions across the whole box, and the gateway then receives a
 | `[[storage.files]]` | seven rows: agent files, settings with a `keep` list, `mcp.json`, the two projection files, `gitconfig` |
 | `[agent.env]` | `PI_CODING_AGENT_DIR = ${{ storage.pi }}` |
 | `[agent.filesystem]` | `read_file` on node's OpenSSL configuration, two Homebrew layouts, macOS only |
-| `[[agent.ingress]]` | three dev-server pairs: workload ports 3140-3142 inside the box, relayed to `127.0.0.1:47990`-`47992` on the host. A session claims one by binding it |
 | `[mcp.playwright.filesystem]` | `read` on `/Applications/Google Chrome.app`, macOS only |
 | `[egress.*]` | appended by the renderer from [`projection/routes.toml`](../projection/routes.toml) |
 
@@ -146,14 +145,14 @@ to serve on a port — the agent listens and the box relays in. See [MCP servers
 
 | Kind | Count | Needs |
 | --- | --- | --- |
-| `static` | 44 | nothing |
+| `static` | 42 | nothing |
 | `render` | 13 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-92 in total.
+90 in total.
 
 ## npm scripts
 

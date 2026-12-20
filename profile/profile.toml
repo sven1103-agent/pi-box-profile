@@ -54,9 +54,8 @@ policies = ["policy.dw"]
 # outbound-only reach, and the second fills `listen` for the AGENT only. docs/MCP-SERVERS.md records
 # it.
 #
-# The AGENT's own shell is the exception. The `[[agent.ingress]]` rows at the end of this file give it
-# ports it can bind. The loopback permit in policy.dw covers the agent's own connections, including
-# the dev server it starts on one of those ports.
+# The loopback permit in policy.dw is about the AGENT's own connections. A dev server cannot run inside
+# the box; it runs on the host in 3100-3199 and the agent's browser opens it (see docs/REFERENCE.md).
 [options]
 pi.import-mcp = true
 
@@ -564,36 +563,3 @@ contain_egress = false
 # Appended by bin/render.mjs from projection/routes.toml: one [egress.<provider>] per
 # provider the projection carries, each with its own keychain item. Nothing here reaches a
 # host without a route.
-
-# --- DEV SERVER PORTS: THE AGENT'S OWN SERVER -------------------------------------------
-#
-# A program in a box cannot listen on a network port, even on 127.0.0.1. The exception is the
-# agent's own server, on a port the profile names here. `listen` is the port Box binds on the
-# host, outside the sandbox. `workload_port` is the port the agent binds inside the box. Both
-# are literal numbers, a profile has at most five rows, and on macOS a `listen` port may not
-# equal any `workload_port`.
-#
-# Measured on box 0.4.1: with a row present, a Node HTTP server inside the box bound the
-# workload port and the host fetched the page through the relay. Without a row the bind failed
-# with EPERM and Box recorded no denial. A second concurrent run of this profile on the same
-# port fails with error[B0704] ("already has a listener"). It does not route your browser into
-# another session's app.
-#
-# The workload ports sit inside the loopback band policy.dw permits (3100-3199, net:connect and
-# http:request), so the agent's own browser can load http://127.0.0.1:<port>. A port outside
-# that band binds, but the agent's own tools cannot reach it.
-#
-# A port is claimed by binding it. Start the dev server on 3140, or on 3141 if that fails with
-# EADDRINUSE. Nothing is reserved in advance, so a session that runs no server holds no port.
-# docs/REFERENCE.md and docs/MCP-SERVERS.md carry the how-to.
-[[agent.ingress]]
-listen        = "127.0.0.1:47990"
-workload_port = 3140
-
-[[agent.ingress]]
-listen        = "127.0.0.1:47991"
-workload_port = 3141
-
-[[agent.ingress]]
-listen        = "127.0.0.1:47992"
-workload_port = 3142

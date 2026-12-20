@@ -4,11 +4,6 @@ One line per change, and the issue number when one exists.
 
 ## 0.1.0
 
-### Added
-
-- `[[agent.ingress]]` rows for three dev-server ports (workload 3140-3142, host relays 47990-47992), so the agent
-  can start its own dev server inside the box and its own browser can reach it. The port is claimed by binding
-  it: a second session on the same port gets `EADDRINUSE` and tries the next.
 
 ### Added
 
