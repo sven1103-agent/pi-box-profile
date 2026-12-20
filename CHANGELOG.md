@@ -7,6 +7,9 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- The host's `models-store.json` is synced into the box, so the provider catalogs pi cannot fetch there
+  (pi skips the pi.dev catalog while @box/pi sets `PI_OFFLINE`) are present — openrouter showed far fewer models than the host.
+
 - Web search in the box: a `[egress.brave]` route backed by the `brave-search` keychain item, and a small
   `pi/extensions/brave-search.ts` that sends the placeholder — the Brave key never enters the box.
 

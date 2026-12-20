@@ -359,6 +359,28 @@ source = "${{ home }}/.local/share/pi-box-profile/extensions/brave-search.ts"
 target = "pi/extensions/brave-search.ts"
 sync = true
 
+# --- MODEL CATALOGS THE BOX CANNOT FETCH FOR ITSELF ------------------------------------------
+#
+# pi fetches provider model catalogs from pi.dev and caches them in $PI_CODING_AGENT_DIR/
+# models-store.json. Inside a box that fetch never runs: @box/pi sets PI_OFFLINE=1, and pi builds
+# its model runtime with `modelNetworkEnabled = process.env.PI_OFFLINE === undefined`. So a boxed
+# pi knows only the models shipped with pi plus projection/models.json — openrouter, whose list
+# comes from the pi.dev catalog, showed far fewer models than the host pi (measured: the host
+# cache holds 528 openrouter models; the box had none of them).
+#
+# The host's cache is metadata only (no keys), so it is copied in. sync = true keeps a refresh on
+# the host (`pi update`, the 4-hour refresh) reaching the box on the next run. optional = true so a
+# machine without the cache still resolves; pi then keeps its built-in list.
+#
+# UPGRADE: a box that ran before this row has an empty models-store.json in its storage, and Box keeps
+# an existing stored copy that differs from a NEW row's source ('a later edit on the host replaces
+# it'). Delete it once and the next run copies the host's: rm ~/.strands/box/storage/<name>/default/agent/pi/models-store.json
+[[storage.files]]
+source = "${{ home }}/.pi/agent/models-store.json"
+target = "pi/models-store.json"
+optional = true
+sync = true
+
 # --- THE SIGNING KEY, AS A COPY ----------------------------------------------
 #
 # Commits are signed with the AGENT identity's key - the one ~/.agent/gitconfig names as

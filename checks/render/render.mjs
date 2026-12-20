@@ -766,3 +766,24 @@ checks.push(
     },
   },
 );
+checks.push(
+  {
+    id: "render-syncs-the-host-model-catalog-into-the-box",
+    title: "The rendered profile copies the host's models-store.json into the box's agent directory",
+    why:
+      "Measured: @box/pi sets PI_OFFLINE=1 and pi builds its model runtime with modelNetworkEnabled = " +
+      "process.env.PI_OFFLINE === undefined, so a boxed pi never fetches the pi.dev model catalogs. The host " +
+      "cache held 528 openrouter models; the box showed far fewer. The cache is metadata only (no keys).",
+    kind: "render",
+    run() {
+      const text = renderProfile({ home: process.env.HOME, identity: SHAPE_ONLY_IDENTITY });
+      if (!text.includes('target = "pi/models-store.json"')) {
+        throw new Error("the rendered profile has no storage row for pi/models-store.json");
+      }
+      if (!/source = "\$\{\{ home \}\}\/\.pi\/agent\/models-store\.json"/.test(text)) {
+        throw new Error("the models-store.json row does not read the host cache");
+      }
+      return "host models-store.json synced into pi/models-store.json";
+    },
+  },
+);

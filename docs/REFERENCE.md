@@ -47,7 +47,7 @@ placeholder Box provisions across the whole box, and the gateway then receives a
 | `[tool.git.filesystem]` | `read` on the signing directory, `read_file` on `/usr/bin/ssh-keygen`; plus `read` and `write` on every parent `.git` listed in `~/.config/pi-box-profile/git-dirs`, so git resolves and commits in a linked worktree |
 | `[tool.git.env]` | the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables and `GIT_CONFIG_GLOBAL` |
 | `[storage]` | three directories: `agent` (the pack's), `tmp`, `pi` (ours) |
-| `[[storage.files]]` | eight rows: agent files, settings with a `keep` list, `mcp.json`, the two projection files, `gitconfig`, and the box's `extensions/brave-search.ts` |
+| `[[storage.files]]` | nine rows: agent files, settings with a `keep` list, `mcp.json`, the two projection files, `gitconfig`, the box's `extensions/brave-search.ts`, and the host's `models-store.json` (model catalogs the box cannot fetch, because @box/pi sets `PI_OFFLINE` and pi then skips the pi.dev catalog) |
 | `[agent.env]` | `PI_CODING_AGENT_DIR = ${{ storage.pi }}` |
 | `[agent.filesystem]` | `read_file` on node's OpenSSL configuration, two Homebrew layouts, macOS only |
 | `[mcp.playwright.filesystem]` | `read` on `/Applications/Google Chrome.app`, macOS only |
@@ -146,13 +146,13 @@ to serve on a port — the agent listens and the box relays in. See [MCP servers
 | Kind | Count | Needs |
 | --- | --- | --- |
 | `static` | 43 | nothing |
-| `render` | 17 | node |
+| `render` | 18 | node |
 | `bootstrap` | 8 | node, macOS, `sh` |
 | `host` | 18 | `box`, a keychain, a staged profile, `pi` for one check |
 | `exec` | 5 | `box`, a staged profile |
 | `runner` | 4 | node |
 
-95 in total.
+96 in total.
 
 ## npm scripts
 
