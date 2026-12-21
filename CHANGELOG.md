@@ -81,6 +81,9 @@ One line per change, and the issue number when one exists.
 
 ### Fixed
 
+- Models in `projection/models.json` declare `input = ["text", "image"]`, so a boxed session can paste
+  images: pi defaults an undeclared model to text-only and the composer hides the affordance.
+
 - The in-box self-test preserves Git's error output, rejects the placeholder identity, and reports which identity settings Git can read.
 - The git identity is delivered through `[tool.git.env]`, which outranks the pack's own `GIT_AUTHOR_*` values; config and `-c` both lose to them.
 - The self-test runs from a temporary directory, so a linked worktree beside the caller can no longer fail the identity check.

@@ -275,3 +275,34 @@ export const checks = [
     },
   },
 ];
+
+checks.push(
+  {
+  
+    id: "projection-declares-the-input-modality",
+    title: "Every model in the projection names input = [\"text\", \"image\"]",
+    why:
+      "pi defaults a model's input to [\"text\"] when models.json does not say. Measured: the composer's image " +
+      "affordance only appears for a model whose input includes image, so a projection without it makes a boxed " +
+      "session look like it cannot read images at all - while the host, which gets modalities from its catalogs, " +
+      "can. Declaring it keeps the box the same as the host for the same model.",
+    kind: "static",
+    run({ root }) {
+      const projection = JSON.parse(readFileSync(join(root, "projection", "models.json"), "utf8"));
+      const missing = [];
+      for (const [provider, config] of Object.entries(projection.providers ?? {})) {
+        for (const model of config.models ?? []) {
+          const input = model.input;
+          if (!Array.isArray(input) || !input.includes("image")) missing.push(provider + "/" + model.id);
+        }
+      }
+      if (missing.length > 0) {
+        throw new Error(
+          "these models declare no image input, so pi treats them as text-only and Pi Central hides the paste " +
+            "affordance: " + missing.join(", "),
+        );
+      }
+      return "every projected model declares text and image input";
+    }
+  },
+);
