@@ -42,11 +42,56 @@
       "baseUrl": "https://llm.mlcloud.uni-tuebingen.de/v1",
       "apiKey": "$LITELLM_API_KEY",
       "models": [
-        { "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017", "reasoning": true, "contextWindow": 1000000, "maxTokens": 32768 },
-        { "id": "prima", "reasoning": true, "contextWindow": 1000000, "maxTokens": 262144 },
-        { "id": "claude-deepseek", "reasoning": true, "contextWindow": 1000000, "maxTokens": 262144 },
-        { "id": "google/gemma-4-31B-it-qat-w4a16-ct", "reasoning": true, "contextWindow": 262144, "maxTokens": 65536 },
-        { "id": "Qwen/Qwen3.6-35B-A3B", "reasoning": true, "contextWindow": 262144, "maxTokens": 16384 }
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "reasoning": true,
+          "contextWindow": 1000000,
+          "maxTokens": 32768,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "prima",
+          "reasoning": true,
+          "contextWindow": 1000000,
+          "maxTokens": 262144,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "claude-deepseek",
+          "reasoning": true,
+          "contextWindow": 1000000,
+          "maxTokens": 262144,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "google/gemma-4-31B-it-qat-w4a16-ct",
+          "reasoning": true,
+          "contextWindow": 262144,
+          "maxTokens": 65536,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen3.6-35B-A3B",
+          "reasoning": true,
+          "contextWindow": 262144,
+          "maxTokens": 16384,
+          "input": [
+            "text",
+            "image"
+          ]
+        }
       ]
     },
     "opencode-go-private": {
@@ -54,9 +99,36 @@
       "baseUrl": "https://opencode.ai/zen/go/v1",
       "apiKey": "$OPENCODE_GO_PRIVATE_API_KEY",
       "models": [
-        { "id": "kimi-k3", "reasoning": true, "contextWindow": 131072, "maxTokens": 16384 },
-        { "id": "qwen3.7-plus", "reasoning": true, "contextWindow": 262144, "maxTokens": 16384 },
-        { "id": "deepseek-v4-flash", "reasoning": false, "contextWindow": 131072, "maxTokens": 16384 }
+        {
+          "id": "kimi-k3",
+          "reasoning": true,
+          "contextWindow": 131072,
+          "maxTokens": 16384,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "qwen3.7-plus",
+          "reasoning": true,
+          "contextWindow": 262144,
+          "maxTokens": 16384,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "reasoning": false,
+          "contextWindow": 131072,
+          "maxTokens": 16384,
+          "input": [
+            "text",
+            "image"
+          ]
+        }
       ]
     }
   }
