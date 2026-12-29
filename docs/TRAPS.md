@@ -1508,14 +1508,10 @@ however many rows the profile declares. An MCP server or tool cannot be the list
 
 ---
 
-## A loopback destination IS a legal route, and this repository said otherwise for months
+## A loopback destination resolves as a route, and the connect is refused anyway
 
-`docs/REFERENCE.md` read *"a service on this machine cannot have a route, because a route names a remote
-host"*, and `checks/static/profile-shape.mjs` repeated it as the reason the loopback permit exists. Both
-were wrong, and nothing had measured it - the claim was inferred from the permit's existence.
-
-The measurement is one route appended to a staged profile, resolved from a project directory (never `/tmp`,
-which Box reads as the workspace):
+A gateway on `127.0.0.1` looks reachable: `box profile show` accepts a route whose destination is
+`127.0.0.1:8080` and renders both permits for it.
 
 ```console
 $ BOX_HOME=/tmp/bp-probe BIFROST_LOCAL_API_KEY=probe box profile show --full pi-box-profile
@@ -1524,19 +1520,35 @@ exit: 0
 [egress.bifrost-local]
 destinations = ["127.0.0.1:8080"]
 
-@id("route_bifrost-local_connect") permit (principal, action == Box::Action::"net:connect", resource) when { (context.input.host == "127.0.0.1" && context.input.port == 8080) };
-@id("route_bifrost-local_request") permit (principal, action == Box::Action::"http:request", resource) when { context.input.host == "127.0.0.1" };
+@id("route_bifrost-local_connect") permit (... net:connect ...) when { host == "127.0.0.1" && port == 8080 };
+@id("route_bifrost-local_request") permit (... http:request ...) when { context.input.host == "127.0.0.1" };
 ```
 
-Box renders both permits itself, so a loopback destination needs no rule in `policy.dw` and the band is not
-widened or even consulted. The band's job is the other direction, and it is unchanged: the **client** side,
-for an agent reaching a service this profile declares no route for - Playwright's MCP client on 3100-3199 is
-what it was measured for.
+The run fails before a packet leaves the box:
 
-**Why this is a trap and not a detail.** The old sentence was load-bearing in the wrong direction: it made a
-host-local model gateway look impossible under this profile, so the only shapes left were widening a security
-band or binding the gateway to a LAN address. Neither is needed.
+```console
+$ box run pi-box-profile -- --print --provider bifrost-local --model "Mistral 5 Nano" "reply with the single word: ok"
+Connection error.: connect EPERM 127.0.0.1:8080 - Local (0.0.0.0:0)
+```
 
-**What is still unmeasured.** Whether the egress gateway rewrites the placeholder on a loopback request the
-way it does for a remote one. `box profile show` proves the route resolves and the permits exist; only a run
-proves the credential arrives at the gateway.
+`EPERM` is the kernel refusing `connect()`, so nothing reached the service. Three attempts, each one
+removing the obvious next guess:
+
+| Attempt | Result |
+| --- | --- |
+| the route alone | `connect EPERM 127.0.0.1:8080` |
+| the route, plus `context.input.port == 8080` in BOTH loopback rules, confirmed in `box profile show --full` | the same `EPERM` |
+| the route, plus a listener on `3155` — inside the band `policy.dw` already permits | `connect EPERM 127.0.0.1:3155`, and the listener logged no request |
+
+**Why.** The box admits network access only along the path through its own proxy, and a route, a
+credential substitution and a run record all come from that path. A loopback connection never enters
+it, so Box refuses it rather than govern it; `policy.dw`'s loopback band does not change that for the
+agent.
+
+**This is not the Playwright case.** pi reaches that MCP server over **stdio** — `command` and `args`
+in `mcp.json`, a child process and pipes, no socket at all. The part that does reach loopback is the
+browser, and it works because the profile sets `[mcp.playwright.network] contain_egress = false`, a
+tool-and-MCP key that Box refuses for the agent ("never on a general client or an interpreter").
+
+So the gateway this profile reaches carries a public HTTPS destination, which is what
+`projection/routes.toml` names.

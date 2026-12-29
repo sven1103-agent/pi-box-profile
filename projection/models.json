@@ -133,7 +133,7 @@
     },
     "bifrost-local": {
       "api": "openai-completions",
-      "baseUrl": "http://127.0.0.1:8080/v1",
+      "baseUrl": "https://bifrost.derfilli.de/v1",
       "apiKey": "$BIFROST_LOCAL_API_KEY",
       "models": [
         {
@@ -196,6 +196,16 @@
         },
         {
           "id": "openrouter/deepseek/deepseek-v4.1-flash",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 943718,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/deepseek/deepseek-v4.1-flash-1017",
           "reasoning": true,
           "contextWindow": 1048576,
           "maxTokens": 943718,
