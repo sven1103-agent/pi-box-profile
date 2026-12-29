@@ -137,17 +137,55 @@
       "apiKey": "$BIFROST_LOCAL_API_KEY",
       "models": [
         {
-          "id": "openrouter/moonshotai/kimi-k2.7-code",
+          "id": "openrouter/mistralai/mistral-large-4-0",
           "reasoning": true,
-          "contextWindow": 262144,
-          "maxTokens": 235929,
+          "contextWindow": 1048576,
+          "maxTokens": 262144,
           "input": [
             "text",
             "image"
           ]
         },
         {
-          "id": "openrouter/moonshotai/kimi-k3",
+          "id": "openrouter/mistralai/mistral-medium-3-5",
+          "reasoning": true,
+          "contextWindow": 262144,
+          "maxTokens": 209715,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/mistralai/mistral-5-flash",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 262144,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/mistralai/codestral-2508",
+          "reasoning": false,
+          "contextWindow": 256000,
+          "maxTokens": 204800,
+          "input": [
+            "text"
+          ]
+        },
+        {
+          "id": "openrouter/deepseek/deepseek-v4-pro",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 393216,
+          "input": [
+            "text"
+          ]
+        },
+        {
+          "id": "openrouter/deepseek/deepseek-v4.1-flash",
           "reasoning": true,
           "contextWindow": 1048576,
           "maxTokens": 943718,
@@ -157,33 +195,12 @@
           ]
         },
         {
-          "id": "openrouter/anthropic/claude-haiku-4.5",
+          "id": "openrouter/deepseek/deepseek-v3.2",
           "reasoning": true,
-          "contextWindow": 200000,
-          "maxTokens": 64000,
+          "contextWindow": 163840,
+          "maxTokens": 147456,
           "input": [
-            "text",
-            "image"
-          ]
-        },
-        {
-          "id": "openrouter/x-ai/grok-4.6",
-          "reasoning": true,
-          "contextWindow": 500000,
-          "maxTokens": 450000,
-          "input": [
-            "text",
-            "image"
-          ]
-        },
-        {
-          "id": "openrouter/google/gemini-3-flash-preview",
-          "reasoning": true,
-          "contextWindow": 1048576,
-          "maxTokens": 65536,
-          "input": [
-            "text",
-            "image"
+            "text"
           ]
         }
       ]
