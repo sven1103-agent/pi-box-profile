@@ -205,6 +205,16 @@
           ]
         },
         {
+          "id": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 943718,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
           "id": "openrouter/deepseek/deepseek-v4.1-flash-1214",
           "reasoning": true,
           "contextWindow": 1048576,
