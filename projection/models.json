@@ -167,6 +167,16 @@
           ]
         },
         {
+          "id": "openrouter/mistralai/mistral-5-nano",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 262144,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
           "id": "openrouter/mistralai/codestral-2508",
           "reasoning": false,
           "contextWindow": 256000,
@@ -189,6 +199,16 @@
           "reasoning": true,
           "contextWindow": 1048576,
           "maxTokens": 943718,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 393216,
           "input": [
             "text",
             "image"
