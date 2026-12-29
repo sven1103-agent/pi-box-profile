@@ -78,6 +78,7 @@ refused at start-up, and an absent folder denies nothing.
 | `litellm` | `llm.mlcloud.uni-tuebingen.de` | `keychain://litellm` → `LITELLM_API_KEY` | env placeholder |
 | `openrouter` | `openrouter.ai` | `keychain://openrouter` → `OPENROUTER_API_KEY` | env placeholder |
 | `opencode-go-private` | `opencode.ai` | `keychain://opencode-go-private` → `OPENCODE_GO_PRIVATE_API_KEY` | env placeholder |
+| `bifrost-local` | `127.0.0.1:8080` | `keychain://bifrost-local` → `BIFROST_LOCAL_API_KEY` | env placeholder |
 | `github` | `github.com` | `keychain://gh:github.com` → `GIT_GITHUB` | `basic_auth`, `inject = "always"` |
 | `github-api` | `api.github.com` | `keychain://gh:github.com` → `GH_TOKEN` | header, prefix `token ` |
 | `npm` | `registry.npmjs.org` | none | anonymous, reported at start-up |
@@ -134,8 +135,9 @@ No path deny belongs here: a rule in this file binds the box's shell and its Mon
 agent's file tools. The one path *permit* besides `/dev/null` is `/dev/urandom`: Box grants that read to the
 agent and to each tool but not to the Shell, and without it every name `mktemp` generates is `aaaaaa`, so the
 second call fails with `File exists`. No hand-written `net:connect` permit belongs here either — a route is what lets the agent
-reach a host, and Box generates that permit itself. The two loopback rules are the one exception: a service on
-this machine cannot have a route, and a loopback client needs both decisions.
+reach a host, and Box generates that permit itself. The two loopback rules are the one exception, and they are
+the **client** side of it: an agent reaching a service no route declares needs both decisions. A loopback
+*destination* is a route like any other — `bifrost-local` is one, and [TRAPS](TRAPS.md) has the measurement.
 
 **A local server cannot bind a port.** Its sandbox has no `network-bind`, and no profile key grants one;
 `contain_egress = false` gives outbound reach and still no bind. `[[agent.ingress]]` is the supported way

@@ -7,6 +7,9 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
+- A `bifrost-local` provider and route, so a boxed pi reaches a Bifrost gateway on the host's loopback: the
+  virtual key stays in the agent keychain, and Box renders the route's permits itself.
+
 - The host's `models-store.json` is synced into the box, so the provider catalogs pi cannot fetch there
   (pi skips the pi.dev catalog while @box/pi sets `PI_OFFLINE`) are present — openrouter showed far fewer models than the host.
 

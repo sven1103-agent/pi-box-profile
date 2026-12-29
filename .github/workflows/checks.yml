@@ -96,7 +96,7 @@ jobs:
           # `gh:github.com` is the item BOTH github routes read, and it is spelled with the account `gh`
           # itself uses. Without it the two route checks fail on a missing item, which says nothing about
           # the profile.
-          for service in litellm openrouter opencode-go-private gh:github.com; do
+          for service in litellm openrouter opencode-go-private bifrost-local gh:github.com; do
             security add-generic-password -s "$service" -a "$(whoami)" -w "ci-fixture-not-a-key" "$KEYCHAIN"
           done
           # The reader's own variable. Named here rather than relying on the default, so the checks exercise

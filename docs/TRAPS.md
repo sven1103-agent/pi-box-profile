@@ -1505,3 +1505,38 @@ does.
 **A leaf still cannot listen.** Nothing here changes that: Box's own test is named
 *"`[[agent.ingress]]` reaches the agent and no tool"*, and a leaf's `Network::Localhost.listen` is empty
 however many rows the profile declares. An MCP server or tool cannot be the listener; only the agent can.
+
+---
+
+## A loopback destination IS a legal route, and this repository said otherwise for months
+
+`docs/REFERENCE.md` read *"a service on this machine cannot have a route, because a route names a remote
+host"*, and `checks/static/profile-shape.mjs` repeated it as the reason the loopback permit exists. Both
+were wrong, and nothing had measured it - the claim was inferred from the permit's existence.
+
+The measurement is one route appended to a staged profile, resolved from a project directory (never `/tmp`,
+which Box reads as the workspace):
+
+```console
+$ BOX_HOME=/tmp/bp-probe BIFROST_LOCAL_API_KEY=probe box profile show --full pi-box-profile
+exit: 0
+
+[egress.bifrost-local]
+destinations = ["127.0.0.1:8080"]
+
+@id("route_bifrost-local_connect") permit (principal, action == Box::Action::"net:connect", resource) when { (context.input.host == "127.0.0.1" && context.input.port == 8080) };
+@id("route_bifrost-local_request") permit (principal, action == Box::Action::"http:request", resource) when { context.input.host == "127.0.0.1" };
+```
+
+Box renders both permits itself, so a loopback destination needs no rule in `policy.dw` and the band is not
+widened or even consulted. The band's job is the other direction, and it is unchanged: the **client** side,
+for an agent reaching a service this profile declares no route for - Playwright's MCP client on 3100-3199 is
+what it was measured for.
+
+**Why this is a trap and not a detail.** The old sentence was load-bearing in the wrong direction: it made a
+host-local model gateway look impossible under this profile, so the only shapes left were widening a security
+band or binding the gateway to a LAN address. Neither is needed.
+
+**What is still unmeasured.** Whether the egress gateway rewrites the placeholder on a loopback request the
+way it does for a remote one. `box profile show` proves the route resolves and the permits exist; only a run
+proves the credential arrives at the gateway.

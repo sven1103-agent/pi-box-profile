@@ -130,6 +130,63 @@
           ]
         }
       ]
+    },
+    "bifrost-local": {
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "apiKey": "$BIFROST_LOCAL_API_KEY",
+      "models": [
+        {
+          "id": "openrouter/moonshotai/kimi-k2.7-code",
+          "reasoning": true,
+          "contextWindow": 262144,
+          "maxTokens": 235929,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/moonshotai/kimi-k3",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 943718,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/anthropic/claude-haiku-4.5",
+          "reasoning": true,
+          "contextWindow": 200000,
+          "maxTokens": 64000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/x-ai/grok-4.6",
+          "reasoning": true,
+          "contextWindow": 500000,
+          "maxTokens": 450000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "id": "openrouter/google/gemini-3-flash-preview",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 65536,
+          "input": [
+            "text",
+            "image"
+          ]
+        }
+      ]
     }
   }
 }
