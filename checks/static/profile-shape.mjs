@@ -295,9 +295,9 @@ export const checks = [
       "route itself. The ONE exception is a loopback address on a narrow port range, and it is the " +
       "CLIENT side: an agent reaching a service the profile declares no route for. A loopback client needs BOTH " +
       "net:connect and http:request - the gateway asks one and then the other - so the exception covers " +
-      "each on the same band. A loopback DESTINATION is a legal route in its own right, measured on " +
-      "box 0.4.1 - see the `bifrost-local` route and docs/TRAPS.md. Any permit that omits an id, or " +
-      "reaches a non-loopback host, is refused.",
+      "each on the same band. A loopback DESTINATION renders as a route and is refused at the connect, " +
+      "so no provider in this profile reaches one - docs/TRAPS.md has the measurements. Any permit that " +
+      "omits an id, or reaches a non-loopback host, is refused.",
     kind: "static",
     run({ root }) {
       const text = readFileSync(join(root, "profile", "policy.dw"), "utf8");

@@ -100,24 +100,23 @@ secret.prefix = "token "
 [egress.codeload]
 destinations = ["codeload.github.com"]
 
-# --- THE LOCAL BIFROST GATEWAY -------------------------------------------------------------
+# --- THE BIFROST GATEWAY -------------------------------------------------------------------
 #
-# A LOOPBACK DESTINATION IS A LEGAL ROUTE, measured on box 0.4.1. This repository recorded the
-# opposite for months - "a service on this machine cannot have a route, because a route names a
-# remote host" - and it is wrong. docs/TRAPS.md carries the command and its output.
+# A PUBLIC HTTPS DESTINATION, and that is measured rather than preferred: a loopback one does not
+# work. Box accepts a route whose destination is 127.0.0.1 and renders both permits for it, and the
+# run then dies before a packet leaves the box:
 #
-# Box renders both permits itself, so policy.dw is NOT touched:
+#   Connection error.: connect EPERM 127.0.0.1:8080 - Local (0.0.0.0:0)
 #
-#   route_bifrost-local_connect   net:connect   when host == "127.0.0.1" && port == 8080
-#   route_bifrost-local_request   http:request  when host == "127.0.0.1"
+# Three attempts - the route alone, the route with `port == 8080` added to both loopback rules in
+# policy.dw, and a listener inside the band policy.dw already permits - all returned EPERM, and the
+# listener logged no request. docs/TRAPS.md carries the table. The box admits network access only
+# along the path through its own proxy, and a loopback connection never enters that path.
 #
-# The loopback band in policy.dw stays 3100-3199 and is a different thing: the CLIENT side, for an
-# agent reaching a service no route declares (Playwright's MCP client is what it was measured for).
-#
-# The keychain item holds the gateway's VIRTUAL KEY, not a provider key. This Bifrost sets
-# enforce_auth_on_inference and refuses /v1/* with `virtual_key is required` without one, and it
+# The keychain item holds the gateway's VIRTUAL KEY, not a provider key. The deployment sets
+# enforce_auth_on_inference and answers /v1/* with `virtual_key is required` without one, and it
 # takes that key either as `Authorization: Bearer` or as `x-bf-vk`. The box holds a placeholder.
 [egress.bifrost-local]
-destinations = ["127.0.0.1:8080"]
+destinations = ["bifrost.derfilli.de"]
 secret.ref   = "keychain://bifrost-local"
 secret.env   = "BIFROST_LOCAL_API_KEY"

@@ -133,7 +133,7 @@
     },
     "bifrost-local": {
       "api": "openai-completions",
-      "baseUrl": "http://127.0.0.1:8080/v1",
+      "baseUrl": "https://bifrost.derfilli.de/v1",
       "apiKey": "$BIFROST_LOCAL_API_KEY",
       "models": [
         {

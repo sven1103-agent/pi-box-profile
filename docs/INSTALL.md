@@ -44,10 +44,11 @@ for service in litellm openrouter opencode-go-private bifrost-local; do
 done
 ```
 
-`bifrost-local` is your own [Bifrost](https://github.com/maximhq/bifrost) gateway on `127.0.0.1:8080`,
-and the value is a **virtual key**, not a provider key: that gateway sets `enforce_auth_on_inference`
-and answers `/v1/*` with `virtual_key is required` until one is presented. A gateway on the host's
-loopback needs no rule in `policy.dw` — Box renders the route's permits itself ([TRAPS](TRAPS.md)).
+`bifrost-local` is a [Bifrost](https://github.com/maximhq/bifrost) gateway at
+`https://bifrost.derfilli.de`, and the value is a **virtual key**, not a provider key: that deployment
+sets `enforce_auth_on_inference` and answers `/v1/*` with `virtual_key is required` until one is
+presented. It carries a public destination because a loopback one cannot be reached from a box at all
+([TRAPS](TRAPS.md)).
 
 The two GitHub routes read `gh:github.com` instead, which `gh auth login` maintains. Do not create it with
 `security add-generic-password`: that item carries an expiry and a scope `gh auth login` keeps current, and a

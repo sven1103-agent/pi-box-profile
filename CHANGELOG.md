@@ -7,8 +7,8 @@ One line per change, and the issue number when one exists.
 
 ### Added
 
-- A `bifrost-local` provider and route, so a boxed pi reaches a Bifrost gateway on the host's loopback: the
-  virtual key stays in the agent keychain, and Box renders the route's permits itself.
+- A `bifrost-local` provider and route for a Bifrost gateway over HTTPS, with the virtual key held in the
+  agent keychain; a loopback destination is refused at the sandbox, which `docs/TRAPS.md` records.
 
 - The host's `models-store.json` is synced into the box, so the provider catalogs pi cannot fetch there
   (pi skips the pi.dev catalog while @box/pi sets `PI_OFFLINE`) are present — openrouter showed far fewer models than the host.
