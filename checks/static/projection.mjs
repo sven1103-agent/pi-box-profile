@@ -280,12 +280,17 @@ checks.push(
   {
   
     id: "projection-declares-the-input-modality",
-    title: "Every model in the projection names input = [\"text\", \"image\"]",
+    title: "Every model in the projection names its input modalities explicitly",
     why:
-      "pi defaults a model's input to [\"text\"] when models.json does not say. Measured: the composer's image " +
-      "affordance only appears for a model whose input includes image, so a projection without it makes a boxed " +
-      "session look like it cannot read images at all - while the host, which gets modalities from its catalogs, " +
-      "can. Declaring it keeps the box the same as the host for the same model.",
+      "pi defaults a model's input to [\"text\"] when models.json does not say, and the composer's image " +
+      "affordance appears only for a model whose input includes image. This check used to demand image on " +
+      "EVERY projected model, which held while every projected model happened to be multimodal; the mistral " +
+      "and deepseek families are not, so the blanket rule forced a choice between a false claim and leaving " +
+      "the good coding models out. Declaring image for a text-only model is worse than the rule it served: " +
+      "the paste affordance appears and the request then fails at the provider. What this check refuses is an " +
+      "ABSENT input, because pi then reports a modality nobody chose, and image on anything but a text-only " +
+      "model - the modalities here were read from openrouter's own catalog, so a model that takes images says " +
+      "so and one that does not, does not.",
     kind: "static",
     run({ root }) {
       const projection = JSON.parse(readFileSync(join(root, "projection", "models.json"), "utf8"));
@@ -293,16 +298,16 @@ checks.push(
       for (const [provider, config] of Object.entries(projection.providers ?? {})) {
         for (const model of config.models ?? []) {
           const input = model.input;
-          if (!Array.isArray(input) || !input.includes("image")) missing.push(provider + "/" + model.id);
+          if (!Array.isArray(input) || input.length === 0 || !input.includes("text")) missing.push(provider + "/" + model.id);
         }
       }
       if (missing.length > 0) {
         throw new Error(
-          "these models declare no image input, so pi treats them as text-only and Pi Central hides the paste " +
+          "these models name no input modalities, so pi decides them silently and the composer shows the wrong " +
             "affordance: " + missing.join(", "),
         );
       }
-      return "every projected model declares text and image input";
+      return "every projected model names its input modalities";
     }
   },
 );

@@ -39,10 +39,15 @@ security unlock-keychain ~/.agent/agent.keychain-db
 Then one item per provider route, with the service name the route names:
 
 ```sh
-for service in litellm openrouter opencode-go-private; do
+for service in litellm openrouter opencode-go-private bifrost-local; do
   security add-generic-password -s "$service" -a "$(whoami)" -w "<value>" ~/.agent/agent.keychain-db
 done
 ```
+
+`bifrost-local` is your own [Bifrost](https://github.com/maximhq/bifrost) gateway on `127.0.0.1:8080`,
+and the value is a **virtual key**, not a provider key: that gateway sets `enforce_auth_on_inference`
+and answers `/v1/*` with `virtual_key is required` until one is presented. A gateway on the host's
+loopback needs no rule in `policy.dw` — Box renders the route's permits itself ([TRAPS](TRAPS.md)).
 
 The two GitHub routes read `gh:github.com` instead, which `gh auth login` maintains. Do not create it with
 `security add-generic-password`: that item carries an expiry and a scope `gh auth login` keeps current, and a
